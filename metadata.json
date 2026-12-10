@@ -1,0 +1,6 @@
+{
+  "name": "WebMarket",
+  "description": "A professional marketplace for buying and selling ready-made websites, SaaS applications, e-commerce stores, and production templates.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
