@@ -85,15 +85,6 @@ export const Navbar: React.FC = () => {
                   : 'Buyer Portal'}
             </button>
           )}
-          {!user && (
-            <button
-              type="button"
-              onClick={() => handleNav({ page: 'auth', mode: 'admin' })}
-              className={navLinkClass(route.page === 'auth' && route.mode === 'admin')}
-            >
-              Admin
-            </button>
-          )}
         </nav>
 
         {/* Zone 3: Single primary action */}
@@ -192,22 +183,13 @@ export const Navbar: React.FC = () => {
               </button>
             </>
           ) : (
-            <>
-              <button
-                type="button"
-                onClick={() => handleNav({ page: 'auth', mode: 'admin' })}
-                className="block w-full text-left px-3 py-2.5 text-sm font-medium text-slate-700 hover:bg-emerald-50 rounded-lg"
-              >
-                Admin Access
-              </button>
-              <button
-                type="button"
-                onClick={() => handleNav({ page: 'auth', mode: 'login' })}
-                className="block w-full text-center px-4 py-2.5 text-sm font-semibold text-white bg-emerald-600 rounded-lg"
-              >
-                Sign In
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={() => handleNav({ page: 'auth', mode: 'login' })}
+              className="block w-full text-center px-4 py-2.5 text-sm font-semibold text-white bg-emerald-600 rounded-lg"
+            >
+              Sign In
+            </button>
           )}
         </div>
       )}

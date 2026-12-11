@@ -110,15 +110,17 @@ export const Footer: React.FC = () => {
               <li>Manual Bank, JazzCash &amp; Easypaisa verification</li>
               <li>Admin-reviewed website listings</li>
               <li>Protected code &amp; domain transfer workflow</li>
-              <li>
-                <button
-                  type="button"
-                  onClick={handleAdminConsoleClick}
-                  className="text-emerald-700 font-medium hover:text-emerald-800 transition-colors"
-                >
-                  Admin Console
-                </button>
-              </li>
+              {user?.role === 'admin' && (
+                <li>
+                  <button
+                    type="button"
+                    onClick={handleAdminConsoleClick}
+                    className="text-emerald-700 font-medium hover:text-emerald-800 transition-colors"
+                  >
+                    Admin Console
+                  </button>
+                </li>
+              )}
             </ul>
           </div>
         </div>

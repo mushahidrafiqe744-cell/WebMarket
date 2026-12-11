@@ -69,6 +69,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (cleanPath === '/auth/callback') return { page: 'auth-callback' };
     if (cleanPath === '/register') return { page: 'auth', mode: 'register' };
     if (cleanPath === '/login' || cleanPath === '/auth') return { page: 'auth', mode: 'login' };
+    if (cleanPath === '/admin') return { page: 'auth', mode: 'admin' };
     return { page: 'home' };
   });
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
