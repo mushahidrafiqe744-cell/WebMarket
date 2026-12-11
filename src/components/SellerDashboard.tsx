@@ -6,7 +6,7 @@ import { createClient } from '../lib/supabase/client';
 import { MessageRecord, OrderRecord, WebsiteListing } from '../types';
 
 export const SellerDashboard: React.FC = () => {
-  const { user, token, siteInfo, supabaseLive, navigate, notify } = useAuth();
+  const { user, token, authReady, siteInfo, supabaseLive, navigate, notify } = useAuth();
   const [tab, setTab] = useState<'listings' | 'form' | 'orders' | 'messages'>('listings');
   const [listings, setListings] = useState<WebsiteListing[]>([]);
   const [orders, setOrders] = useState<OrderRecord[]>([]);
@@ -41,7 +41,7 @@ export const SellerDashboard: React.FC = () => {
   const categories = siteInfo?.categories || [];
 
   const loadSellerData = useCallback(async () => {
-    if (!token || !user) return;
+    if (!token || !user || (user.role !== 'seller' && user.role !== 'admin')) return;
     setLoading(true);
     try {
       const [listData, ordData, msgData] = await Promise.all([
@@ -64,7 +64,7 @@ export const SellerDashboard: React.FC = () => {
   }, [loadSellerData]);
 
   useEffect(() => {
-    if (!supabaseLive || !user) return;
+    if (!supabaseLive || !user || (user.role !== 'seller' && user.role !== 'admin')) return;
     const client = createClient();
     if (!client) return;
     const channel = client
@@ -89,6 +89,20 @@ export const SellerDashboard: React.FC = () => {
       setCategoryId(categories[0].id);
     }
   }, [categories, categoryId]);
+
+  useEffect(() => {
+    if (authReady && (!user || !token)) {
+      navigate({ page: 'auth', mode: 'register' });
+    }
+  }, [authReady, user, token, navigate]);
+
+  if (!authReady) {
+    return (
+      <div className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 py-12">
+        <div className="h-64 rounded-xl bg-white border border-slate-200 animate-pulse" />
+      </div>
+    );
+  }
 
   if (!user || !token || (user.role !== 'seller' && user.role !== 'admin')) {
     return (

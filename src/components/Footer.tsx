@@ -1,11 +1,33 @@
 import React from 'react';
 import { useAuth } from '../context/AuthContext';
+import { marketplace } from '../lib/marketplace';
 
 export const Footer: React.FC = () => {
-  const { siteInfo, navigate, user } = useAuth();
+  const { siteInfo, navigate, user, token, updateUser, notify } = useAuth();
   const brandName = siteInfo?.settings.marketplace_name || 'WebMarket';
   const supportEmail = siteInfo?.settings.support_email || 'desk@webmarket.io';
   const categories = siteInfo?.categories || [];
+
+  const handleAdminConsoleClick = async () => {
+    if (user?.role === 'admin') {
+      navigate({ page: 'admin' });
+      return;
+    }
+    if (user && token) {
+      try {
+        const claimed = await marketplace.claimAdminFromSession(token, user.full_name);
+        if (claimed.role === 'admin') {
+          updateUser(claimed);
+          notify('success', 'Admin access confirmed.');
+          navigate({ page: 'admin' });
+          return;
+        }
+      } catch {
+        // Fall through to auth page
+      }
+    }
+    navigate({ page: 'auth', mode: 'admin' });
+  };
 
   return (
     <footer className="border-t border-slate-200 bg-white text-slate-600">
@@ -91,9 +113,7 @@ export const Footer: React.FC = () => {
               <li>
                 <button
                   type="button"
-                  onClick={() =>
-                    navigate(user?.role === 'admin' ? { page: 'admin' } : { page: 'auth', mode: 'admin' })
-                  }
+                  onClick={handleAdminConsoleClick}
                   className="text-emerald-700 font-medium hover:text-emerald-800 transition-colors"
                 >
                   Admin Console

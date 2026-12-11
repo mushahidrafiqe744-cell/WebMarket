@@ -95,7 +95,7 @@ function slugify(text: string): string {
     .replace(/(^-|-$)/g, '');
 }
 
-function attachUser(req: AuthenticatedRequest, _res: Response, next: NextFunction) {
+async function attachUser(req: AuthenticatedRequest, _res: Response, next: NextFunction) {
   const authHeader = req.headers.authorization;
   if (authHeader && authHeader.startsWith('Bearer ')) {
     const token = authHeader.slice('Bearer '.length).trim();
@@ -105,7 +105,43 @@ function attachUser(req: AuthenticatedRequest, _res: Response, next: NextFunctio
       const profile = db.profiles.find((p) => p.id === decoded.sub);
       if (profile && profile.status === 'active') {
         req.user = toPublicProfile(profile);
+        return next();
       }
+    }
+
+    try {
+      const authUser = await verifySupabaseAccessToken(token);
+      if (authUser) {
+        const userClient = createUserScopedSupabaseClient(token);
+        if (userClient) {
+          const { data: prof } = await userClient
+            .from('profiles')
+            .select('*')
+            .eq('id', authUser.id)
+            .maybeSingle();
+
+          if (prof && prof.status !== 'suspended') {
+            const isEmailAdmin = isAuthorizedAdminEmail(authUser.email || '');
+            const effectiveRole: UserRole =
+              prof.role === 'admin' || isEmailAdmin ? 'admin' : (prof.role || 'buyer');
+            req.user = {
+              id: prof.id,
+              email: prof.email || authUser.email || '',
+              full_name: prof.full_name || 'User',
+              role: effectiveRole,
+              avatar_url: prof.avatar_url || '',
+              company: prof.company || '',
+              bio: prof.bio || '',
+              verified: Boolean(prof.verified),
+              status: prof.status || 'active',
+              created_at: prof.created_at || new Date().toISOString(),
+            };
+            return next();
+          }
+        }
+      }
+    } catch {
+      // Supabase token verification failed
     }
   }
   next();
@@ -301,6 +337,15 @@ async function startServer() {
 
     const { data: claimed, error: claimErr } = await userClient.rpc('claim_first_admin');
     if (claimErr) {
+      const { data: recheck } = await userClient
+        .from('profiles')
+        .select('*')
+        .eq('id', authUser.id)
+        .maybeSingle();
+
+      if (recheck && recheck.role === 'admin') {
+        return res.json({ user: recheck });
+      }
       return res.status(403).json({ error: claimErr.message || 'Could not claim administrator access.' });
     }
 

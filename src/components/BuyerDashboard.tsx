@@ -23,7 +23,7 @@ const ORDER_STATUS_LABELS: Record<string, { label: string; style: string }> = {
 };
 
 export const BuyerDashboard: React.FC = () => {
-  const { user, token, supabaseLive, updateUser, navigate, notify } = useAuth();
+  const { user, token, authReady, supabaseLive, updateUser, navigate, notify } = useAuth();
   const [tab, setTab] = useState<'orders' | 'favorites' | 'messages' | 'profile'>('orders');
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [favorites, setFavorites] = useState<WebsiteListing[]>([]);
@@ -101,6 +101,20 @@ export const BuyerDashboard: React.FC = () => {
     }
   }, [user]);
 
+  useEffect(() => {
+    if (authReady && (!user || !token)) {
+      navigate({ page: 'auth', mode: 'login' });
+    }
+  }, [authReady, user, token, navigate]);
+
+  if (!authReady) {
+    return (
+      <div className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 py-12">
+        <div className="h-64 rounded-xl bg-white border border-slate-200 animate-pulse" />
+      </div>
+    );
+  }
+
   if (!user || !token) {
     return (
       <div className="max-w-lg mx-auto px-4 py-16 text-center space-y-4">
@@ -111,7 +125,7 @@ export const BuyerDashboard: React.FC = () => {
           onClick={() => navigate({ page: 'auth', mode: 'login' })}
           className="px-5 py-2.5 bg-emerald-600 text-white text-sm font-semibold rounded-lg"
         >
-          Sign In
+          Sign In with Magic Link
         </button>
       </div>
     );

@@ -30,7 +30,11 @@ export async function apiRequest<T>(
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new ApiError(data?.error || `Request failed (${res.status})`, res.status);
+    const fallbackMsg =
+      res.status === 404
+        ? `Resource or endpoint not found (${path})`
+        : `Request failed with status ${res.status}`;
+    throw new ApiError(data?.error || fallbackMsg, res.status);
   }
   return data as T;
 }

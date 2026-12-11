@@ -3,6 +3,31 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      (function () {
+        try {
+          var desc = Object.getOwnPropertyDescriptor(window, 'fetch');
+          if (desc && desc.get && !desc.set && desc.configurable) {
+            Object.defineProperty(window, 'fetch', {
+              get: desc.get,
+              set: function () {},
+              enumerable: desc.enumerable,
+              configurable: true,
+            });
+          }
+        } catch (_e) {}
+        window.addEventListener(
+          'error',
+          function (e) {
+            if (e && typeof e.filename === 'string' && e.filename.indexOf('chrome-extension://') === 0) {
+              e.preventDefault();
+              e.stopImmediatePropagation();
+            }
+          },
+          true
+        );
+      })();
+    </script>
     <title>WebMarket — Ready-Made Website &amp; SaaS Marketplace</title>
     <meta
       name="description"

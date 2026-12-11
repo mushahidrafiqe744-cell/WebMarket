@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ShieldCheck } from 'lucide-react';
+import { MailCheck, RefreshCw, ShieldCheck, Sparkles } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { marketplace } from '../lib/marketplace';
 import { UserProfile } from '../types';
@@ -9,24 +9,37 @@ interface AuthPageProps {
 }
 
 export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => {
-  const { setSession, navigate, notify, supabaseLive, recoveryMode, clearRecoveryMode } = useAuth();
+  const {
+    user,
+    token,
+    authReady,
+    setSession,
+    navigate,
+    notify,
+    supabaseLive,
+    recoveryMode,
+    clearRecoveryMode,
+  } = useAuth();
   const [mode, setMode] = useState<'login' | 'register' | 'forgot' | 'admin'>(initialMode);
   const [submitting, setSubmitting] = useState(false);
 
-  // Login
+  // Login (Passwordless Magic Link primary + optional password fallback)
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
+  const [usePasswordLogin, setUsePasswordLogin] = useState(false);
   const [loginNotice, setLoginNotice] = useState('');
+  const [loginMagicSentEmail, setLoginMagicSentEmail] = useState('');
+  const [loginErrorType, setLoginErrorType] = useState<'' | 'unconfirmed' | 'invalid'>('');
 
-  // Register
+  // Register (Passwordless Magic Link)
   const [regName, setRegName] = useState('');
   const [regEmail, setRegEmail] = useState('');
-  const [regPassword, setRegPassword] = useState('');
   const [regRole, setRegRole] = useState<'buyer' | 'seller'>('buyer');
   const [regCompany, setRegCompany] = useState('');
   const [regNotice, setRegNotice] = useState('');
+  const [regMagicSentEmail, setRegMagicSentEmail] = useState('');
 
-  // Forgot Password
+  // Forgot Password (legacy fallback)
   const [forgotStep, setForgotStep] = useState<'request' | 'reset' | 'supabase_sent'>('request');
   const [forgotEmail, setForgotEmail] = useState('');
   const [resetCode, setResetCode] = useState('');
@@ -39,12 +52,19 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
     envPasscodeConfigured: boolean;
     authorizedEmailConfigured?: boolean;
   } | null>(null);
-  const [adminName, setAdminName] = useState('');
   const [adminEmail, setAdminEmail] = useState('');
   const [adminPassword, setAdminPassword] = useState('');
-  const [adminPasscode, setAdminPasscode] = useState('');
   const [adminNotice, setAdminNotice] = useState('');
+  const [adminMagicNotice, setAdminMagicNotice] = useState('');
+  const [adminErrorType, setAdminErrorType] = useState<'' | 'unconfirmed' | 'invalid'>('');
   const [resendingEmail, setResendingEmail] = useState(false);
+  const [cooldownSec, setCooldownSec] = useState(0);
+
+  const routeAfterAuth = (prof: UserProfile) => {
+    if (prof.role === 'admin') navigate({ page: 'admin' });
+    else if (prof.role === 'seller') navigate({ page: 'seller' });
+    else navigate({ page: 'buyer' });
+  };
 
   useEffect(() => {
     setMode(initialMode);
@@ -56,6 +76,13 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
     }
   }, [recoveryMode]);
 
+  // Redirect already authenticated users directly to their dashboard
+  useEffect(() => {
+    if (authReady && user && token && !recoveryMode) {
+      routeAfterAuth(user);
+    }
+  }, [authReady, user, token, recoveryMode]);
+
   useEffect(() => {
     if (mode === 'admin') {
       marketplace
@@ -65,25 +92,86 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
     }
   }, [mode, supabaseLive]);
 
-  const routeAfterAuth = (user: UserProfile) => {
-    if (user.role === 'admin') navigate({ page: 'admin' });
-    else if (user.role === 'seller') navigate({ page: 'seller' });
-    else navigate({ page: 'buyer' });
+  const activeCooldownEmail =
+    mode === 'register'
+      ? regMagicSentEmail || regEmail
+      : mode === 'admin'
+        ? adminEmail
+        : loginMagicSentEmail || loginEmail;
+
+  useEffect(() => {
+    if (!activeCooldownEmail) {
+      setCooldownSec(0);
+      return;
+    }
+    const sync = () => {
+      setCooldownSec(marketplace.getEmailCooldownRemaining(activeCooldownEmail, 'magiclink'));
+    };
+    sync();
+    const timer = window.setInterval(sync, 1000);
+    return () => window.clearInterval(timer);
+  }, [activeCooldownEmail, loginNotice, regNotice, adminMagicNotice]);
+
+  const handleSendMagicLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!loginEmail.trim()) {
+      notify('error', 'Enter your email address first to receive a Magic Login Link.');
+      return;
+    }
+    setSubmitting(true);
+    setLoginNotice('');
+    setLoginErrorType('');
+    try {
+      const res = await marketplace.sendMagicLink(loginEmail);
+      setLoginMagicSentEmail(res.email);
+      setLoginNotice(res.message);
+      setCooldownSec(marketplace.getEmailCooldownRemaining(res.email, 'magiclink'));
+      notify('success', 'Magic Login Link sent to your email.');
+    } catch (err: any) {
+      notify('error', err.message || 'Could not send Magic Login Link.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const handleLogin = async (e: React.FormEvent) => {
+  const handlePasswordLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
     setLoginNotice('');
+    setLoginErrorType('');
     try {
       const res = await marketplace.login(loginEmail, loginPassword);
-      setSession(res.token, res.user);
-      notify('success', `Welcome back, ${res.user.full_name}.`);
-      routeAfterAuth(res.user);
+      let activeUser = res.user;
+
+      const cleanEmail = loginEmail.trim().toLowerCase();
+      if (activeUser.role !== 'admin') {
+        try {
+          const isAllowedAdmin = await marketplace.isAuthorizedAdminEmail(cleanEmail);
+          if (isAllowedAdmin) {
+            const claimed = await marketplace.claimAdminFromSession(res.token, activeUser.full_name);
+            if (claimed.role === 'admin') {
+              activeUser = claimed;
+            }
+          }
+        } catch {
+          // Fall through with current user role
+        }
+      }
+
+      setSession(res.token, activeUser);
+      notify('success', `Welcome back, ${activeUser.full_name}.`);
+      routeAfterAuth(activeUser);
     } catch (err: any) {
       const msg = err.message || 'Sign in failed.';
-      if (msg.toLowerCase().includes('not confirmed')) {
+      const lower = msg.toLowerCase();
+      if (lower.includes('not confirmed')) {
+        setLoginErrorType('unconfirmed');
         setLoginNotice(msg);
+      } else if (lower.includes('invalid email or password') || lower.includes('invalid login credentials')) {
+        setLoginErrorType('invalid');
+        setLoginNotice(
+          'Invalid email or password. You can sign in instantly without a password using a Magic Login Link.'
+        );
       }
       notify('error', msg);
     } finally {
@@ -96,16 +184,21 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
     setSubmitting(true);
     setRegNotice('');
     try {
-      const res = await marketplace.register({
+      const res = await marketplace.registerPasswordless({
         full_name: regName,
         email: regEmail,
-        password: regPassword,
         role: regRole,
         company: regCompany,
       });
       if (res.confirmationRequired) {
-        setRegNotice(res.message || 'Please check your email inbox to verify your account.');
-        notify('info', 'Confirmation email sent. Verify your email then sign in.');
+        const target = res.email || regEmail.trim().toLowerCase();
+        setRegMagicSentEmail(target);
+        setRegNotice(
+          res.message ||
+            `Magic Login Link sent to ${target}. Open the email link to verify your account and enter your dashboard automatically.`
+        );
+        setCooldownSec(marketplace.getEmailCooldownRemaining(target, 'magiclink'));
+        notify('success', 'Magic Login Link sent to your email.');
         return;
       }
       if (res.token && res.user) {
@@ -117,6 +210,25 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
       notify('error', err.message || 'Registration failed.');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleResendMagicLink = async (
+    targetEmail: string,
+    opts?: { role?: 'buyer' | 'seller'; full_name?: string; company?: string }
+  ) => {
+    if (!targetEmail.trim()) return;
+    setResendingEmail(true);
+    try {
+      const res = await marketplace.sendMagicLink(targetEmail, opts);
+      if (mode === 'register') setRegNotice(res.message);
+      else setLoginNotice(res.message);
+      setCooldownSec(marketplace.getEmailCooldownRemaining(res.email, 'magiclink'));
+      notify('success', `Fresh Magic Login Link sent to ${res.email}.`);
+    } catch (err: any) {
+      notify('error', err.message || 'Could not resend Magic Login Link.');
+    } finally {
+      setResendingEmail(false);
     }
   };
 
@@ -169,50 +281,23 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
     }
   };
 
-  const handleAdminBootstrap = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleAdminMagicLink = async () => {
+    if (!adminEmail.trim()) {
+      notify('error', 'Enter your authorized administrator email first.');
+      return;
+    }
     setSubmitting(true);
     setAdminNotice('');
+    setAdminMagicNotice('');
+    setAdminErrorType('');
     try {
-      const res = await marketplace.bootstrapAdmin({
-        full_name: adminName,
-        email: adminEmail,
-        password: adminPassword,
-      });
-      if (res.confirmationRequired) {
-        setAdminNotice(
-          res.message ||
-            'Verification email sent. Confirm your email inbox, then sign in on the Admin tab.'
-        );
-        notify('info', 'Confirmation email sent to your authorized admin email.');
-        return;
-      }
-      if (res.token && res.user) {
-        setSession(res.token, res.user);
-        notify('success', 'Administrator account initialized.');
-        navigate({ page: 'admin' });
-      }
+      const res = await marketplace.sendAdminMagicLink(adminEmail);
+      setAdminMagicNotice(res.message);
+      setCooldownSec(marketplace.getEmailCooldownRemaining(res.email, 'magiclink'));
+      notify('success', 'Admin Magic Login Link sent to your email.');
     } catch (err: any) {
-      notify('error', err.message || 'Admin initialization failed.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleAdminPasscodeClaim = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSubmitting(true);
-    try {
-      const res = await marketplace.claimAdminWithPasscode({
-        email: adminEmail,
-        passcode: adminPasscode,
-        full_name: adminName,
-      });
-      setSession(res.token, res.user);
-      notify('success', 'Authenticated as marketplace administrator.');
-      navigate({ page: 'admin' });
-    } catch (err: any) {
-      notify('error', err.message || 'Invalid admin passcode.');
+      setAdminNotice(err.message || 'Could not send admin magic login link.');
+      notify('error', err.message || 'Could not send admin magic login link.');
     } finally {
       setSubmitting(false);
     }
@@ -222,25 +307,41 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
     e.preventDefault();
     setSubmitting(true);
     setAdminNotice('');
+    setAdminMagicNotice('');
+    setAdminErrorType('');
     try {
       const res = await marketplace.login(adminEmail, adminPassword);
       let activeUser = res.user;
       if (activeUser.role !== 'admin') {
-        if (supabaseLive && adminStatus && !adminStatus.adminClaimed) {
+        try {
           activeUser = await marketplace.claimAdminFromSession(res.token, activeUser.full_name);
-        } else {
+        } catch (claimErr: any) {
           await marketplace.logout();
-          notify('error', 'This account does not have administrator permissions.');
-          setSubmitting(false);
-          return;
+          throw new Error(
+            claimErr?.message ||
+              'This account is not authorized for administrator access. Only authorized admin can access the Admin Console.'
+          );
         }
       }
+      if (activeUser.role !== 'admin') {
+        await marketplace.logout();
+        throw new Error('This account does not have administrator permissions.');
+      }
       setSession(res.token, activeUser);
-      notify('success', 'Signed in to Admin Console.');
+      notify('success', 'Signed in as Marketplace Administrator.');
       navigate({ page: 'admin' });
     } catch (err: any) {
       const msg = err.message || 'Admin sign in failed.';
-      if (msg.toLowerCase().includes('not confirmed')) {
+      const lower = msg.toLowerCase();
+      if (lower.includes('not confirmed')) {
+        setAdminErrorType('unconfirmed');
+        setAdminNotice(msg);
+      } else if (lower.includes('invalid email or password') || lower.includes('invalid login credentials')) {
+        setAdminErrorType('invalid');
+        setAdminNotice(
+          'Invalid email or password for this account. You can sign in using "Email Me an Admin Magic Link" below.'
+        );
+      } else {
         setAdminNotice(msg);
       }
       notify('error', msg);
@@ -273,17 +374,56 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
         </div>
 
         {mode === 'login' && (
-          <form onSubmit={handleLogin} className="space-y-4">
+          <div className="space-y-4">
             <div>
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700 mb-1">
+                <Sparkles className="w-3.5 h-3.5" />
+                Passwordless Magic Link Sign-In
+              </div>
               <h1 className="font-display text-2xl font-bold text-slate-900">Sign in to WebMarket</h1>
               <p className="text-xs text-slate-500 mt-1">
-                Access your buyer acquisitions, seller listings, and messages.
+                {usePasswordLogin
+                  ? 'Sign in with your account email and password.'
+                  : 'Enter your registered email to receive a single-use Magic Login Link directly to your dashboard.'}
               </p>
             </div>
+
             {loginNotice && (
-              <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-900 space-y-2">
+              <div
+                className={`p-4 border rounded-xl text-xs space-y-2 ${
+                  loginErrorType === 'invalid'
+                    ? 'bg-rose-50 border-rose-200 text-rose-900'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                }`}
+              >
+                {loginMagicSentEmail && loginErrorType === '' && (
+                  <div className="flex items-center gap-2 font-semibold text-emerald-800">
+                    <MailCheck className="w-4 h-4 shrink-0" />
+                    Check Your Email Inbox
+                  </div>
+                )}
                 <p>{loginNotice}</p>
-                {supabaseLive && loginEmail && (
+                {loginMagicSentEmail && loginErrorType === '' && (
+                  <div className="flex flex-wrap items-center gap-3 pt-1">
+                    <button
+                      type="button"
+                      disabled={resendingEmail || cooldownSec > 0}
+                      onClick={() => handleResendMagicLink(loginMagicSentEmail)}
+                      className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 hover:underline disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${resendingEmail ? 'animate-spin' : ''}`} />
+                      {resendingEmail
+                        ? 'Resending...'
+                        : cooldownSec > 0
+                          ? `Resend link in ${cooldownSec}s`
+                          : 'Resend Magic Link'}
+                    </button>
+                    <span className="text-[11px] text-emerald-800/80">
+                      Single-use link expires automatically.
+                    </span>
+                  </div>
+                )}
+                {loginErrorType === 'unconfirmed' && supabaseLive && loginEmail && (
                   <button
                     type="button"
                     disabled={resendingEmail}
@@ -293,80 +433,186 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
                     {resendingEmail ? 'Resending...' : 'Resend Confirmation Email'}
                   </button>
                 )}
+                {loginErrorType === 'invalid' && (
+                  <div className="flex flex-wrap items-center gap-3 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUsePasswordLogin(false);
+                        setLoginNotice('');
+                        setLoginErrorType('');
+                      }}
+                      className="font-semibold text-emerald-700 hover:underline"
+                    >
+                      Use Magic Login Link Instead
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRegEmail(loginEmail);
+                        setLoginNotice('');
+                        setMode('register');
+                      }}
+                      className="font-semibold text-slate-700 hover:underline"
+                    >
+                      Create Account
+                    </button>
+                  </div>
+                )}
               </div>
             )}
-            <div>
-              <label className="block text-xs text-slate-600 mb-1">Email Address</label>
-              <input
-                type="email"
-                required
-                value={loginEmail}
-                onChange={(e) => setLoginEmail(e.target.value)}
-                placeholder="you@company.com"
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900 focus:outline-none focus:border-emerald-600"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-slate-600 mb-1">Password</label>
-              <input
-                type="password"
-                required
-                value={loginPassword}
-                onChange={(e) => setLoginPassword(e.target.value)}
-                placeholder="Enter your password"
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900 focus:outline-none focus:border-emerald-600"
-              />
-            </div>
-            <div className="flex items-center justify-end">
-              <button
-                type="button"
-                onClick={() => setMode('forgot')}
-                className="text-xs font-medium text-emerald-700 hover:underline"
-              >
-                Forgot password?
-              </button>
-            </div>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-semibold rounded-lg transition-colors"
-            >
-              {submitting ? 'Signing In...' : 'Sign In'}
-            </button>
-          </form>
+
+            {!usePasswordLogin ? (
+              <form onSubmit={handleSendMagicLogin} className="space-y-4">
+                <div>
+                  <label className="block text-xs text-slate-600 mb-1">Email Address</label>
+                  <input
+                    type="email"
+                    required
+                    value={loginEmail}
+                    onChange={(e) => setLoginEmail(e.target.value)}
+                    placeholder="you@company.com"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900 focus:outline-none focus:border-emerald-600"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={submitting || cooldownSec > 0}
+                  className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-semibold rounded-lg transition-colors"
+                >
+                  {submitting
+                    ? 'Sending Magic Link...'
+                    : cooldownSec > 0
+                      ? `Wait ${cooldownSec}s to Resend`
+                      : 'Send Magic Login Link'}
+                </button>
+                <div className="flex items-center justify-between pt-1 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setMode('register')}
+                    className="text-slate-600 hover:text-slate-900 font-medium"
+                  >
+                    New to WebMarket? Register
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUsePasswordLogin(true);
+                      setLoginNotice('');
+                      setLoginErrorType('');
+                    }}
+                    className="text-emerald-700 hover:underline font-medium"
+                  >
+                    Sign in with password instead
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <form onSubmit={handlePasswordLogin} className="space-y-4">
+                <div>
+                  <label className="block text-xs text-slate-600 mb-1">Email Address</label>
+                  <input
+                    type="email"
+                    required
+                    value={loginEmail}
+                    onChange={(e) => setLoginEmail(e.target.value)}
+                    placeholder="you@company.com"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900 focus:outline-none focus:border-emerald-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-600 mb-1">Password</label>
+                  <input
+                    type="password"
+                    required
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    placeholder="Enter your password"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900 focus:outline-none focus:border-emerald-600"
+                  />
+                </div>
+                <div className="flex items-center justify-between">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUsePasswordLogin(false);
+                      setLoginNotice('');
+                      setLoginErrorType('');
+                    }}
+                    className="text-xs font-medium text-emerald-700 hover:underline"
+                  >
+                    Use Magic Login Link
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMode('forgot')}
+                    className="text-xs font-medium text-slate-600 hover:underline"
+                  >
+                    Forgot password?
+                  </button>
+                </div>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-semibold rounded-lg transition-colors"
+                >
+                  {submitting ? 'Signing In...' : 'Sign In'}
+                </button>
+              </form>
+            )}
+          </div>
         )}
 
         {mode === 'register' && (
           <form onSubmit={handleRegister} className="space-y-4">
             <div>
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700 mb-1">
+                <Sparkles className="w-3.5 h-3.5" />
+                Passwordless Registration
+              </div>
               <h1 className="font-display text-2xl font-bold text-slate-900">Create an Account</h1>
               <p className="text-xs text-slate-500 mt-1">
-                Join as a Buyer to acquire websites or as a Seller to list your builds.
+                Enter your name and email—we&apos;ll send a secure single-use Magic Login Link directly to your dashboard.
               </p>
             </div>
 
             {regNotice && (
-              <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-900 space-y-2">
+              <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-900 space-y-2">
+                <div className="flex items-center gap-2 font-semibold text-emerald-800">
+                  <MailCheck className="w-4 h-4 shrink-0" />
+                  Magic Login Link Sent
+                </div>
                 <p>{regNotice}</p>
-                {supabaseLive && regEmail && (
+                {supabaseLive && (regMagicSentEmail || regEmail) && (
                   <div className="flex flex-wrap items-center gap-3 pt-1">
                     <button
                       type="button"
-                      disabled={resendingEmail}
-                      onClick={() => handleResendConfirmation(regEmail)}
-                      className="font-semibold text-emerald-700 hover:underline disabled:opacity-50"
+                      disabled={resendingEmail || cooldownSec > 0}
+                      onClick={() =>
+                        handleResendMagicLink(regMagicSentEmail || regEmail, {
+                          role: regRole,
+                          full_name: regName,
+                          company: regCompany,
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 hover:underline disabled:opacity-50"
                     >
-                      {resendingEmail ? 'Resending...' : 'Resend Confirmation Email'}
+                      <RefreshCw className={`w-3.5 h-3.5 ${resendingEmail ? 'animate-spin' : ''}`} />
+                      {resendingEmail
+                        ? 'Resending...'
+                        : cooldownSec > 0
+                          ? `Resend link in ${cooldownSec}s`
+                          : 'Resend Magic Link'}
                     </button>
                     <button
                       type="button"
                       onClick={() => {
-                        setLoginEmail(regEmail);
-                        setMode('login');
+                        setRegNotice('');
+                        setRegMagicSentEmail('');
                       }}
                       className="font-semibold text-slate-700 hover:underline"
                     >
-                      Already confirmed? Sign In
+                      Edit Details
                     </button>
                   </div>
                 )}
@@ -407,18 +653,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
                 value={regName}
                 onChange={(e) => setRegName(e.target.value)}
                 placeholder="Jane Cooper"
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs text-slate-600 mb-1">Studio / Company (Optional)</label>
-              <input
-                type="text"
-                value={regCompany}
-                onChange={(e) => setRegCompany(e.target.value)}
-                placeholder="Apex Digital Studio"
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900"
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900 focus:outline-none focus:border-emerald-600"
               />
             </div>
 
@@ -430,29 +665,29 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
                 value={regEmail}
                 onChange={(e) => setRegEmail(e.target.value)}
                 placeholder="you@company.com"
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900"
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900 focus:outline-none focus:border-emerald-600"
               />
             </div>
 
             <div>
-              <label className="block text-xs text-slate-600 mb-1">Password (min 6 chars)</label>
+              <label className="block text-xs text-slate-600 mb-1">Studio / Company (Optional)</label>
               <input
-                type="password"
-                required
-                minLength={6}
-                value={regPassword}
-                onChange={(e) => setRegPassword(e.target.value)}
-                placeholder="Create a secure password"
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900"
+                type="text"
+                value={regCompany}
+                onChange={(e) => setRegCompany(e.target.value)}
+                placeholder="Apex Digital Studio"
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900 focus:outline-none focus:border-emerald-600"
               />
             </div>
 
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || (Boolean(regMagicSentEmail) && cooldownSec > 0)}
               className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-semibold rounded-lg transition-colors"
             >
-              {submitting ? 'Creating Account...' : 'Create Account'}
+              {submitting
+                ? 'Creating Account & Sending Link...'
+                : 'Create Account & Send Magic Link'}
             </button>
           </form>
         )}
@@ -464,7 +699,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
               <p className="text-xs text-slate-500 mt-1">
                 {recoveryMode
                   ? 'Enter your new account password below.'
-                  : 'Request a password reset to regain access to your account.'}
+                  : 'For legacy password accounts—or switch to Sign In for instant passwordless Magic Link login.'}
               </p>
             </div>
             {recoveryMode ? (
@@ -575,166 +810,122 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
               Protected Marketplace Administration
             </div>
 
-            {adminStatus && !adminStatus.adminClaimed && !adminStatus.envPasscodeConfigured ? (
-              <form onSubmit={handleAdminBootstrap} className="space-y-4">
-                <div>
-                  <h1 className="font-display text-2xl font-bold text-slate-900">
-                    First-Run Admin Setup
-                  </h1>
-                  <p className="text-xs text-slate-500 mt-1">
-                    Only the authorized administrator email configured on the server can initialize
-                    the primary admin account (locks automatically once claimed).
-                  </p>
-                </div>
-                {adminNotice && (
-                  <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-900 space-y-2">
-                    <p>{adminNotice}</p>
-                    {supabaseLive && adminEmail && (
-                      <button
-                        type="button"
-                        disabled={resendingEmail}
-                        onClick={() => handleResendConfirmation(adminEmail)}
-                        className="font-semibold text-emerald-700 hover:underline disabled:opacity-50"
-                      >
-                        {resendingEmail ? 'Resending...' : 'Resend Verification Email'}
-                      </button>
-                    )}
-                  </div>
-                )}
-                <div>
-                  <label className="block text-xs text-slate-600 mb-1">Administrator Name</label>
-                  <input
-                    type="text"
-                    required
-                    value={adminName}
-                    onChange={(e) => setAdminName(e.target.value)}
-                    placeholder="Operations Lead"
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-slate-600 mb-1">Administrator Email</label>
-                  <input
-                    type="email"
-                    required
-                    value={adminEmail}
-                    onChange={(e) => setAdminEmail(e.target.value)}
-                    placeholder="admin@webmarket.io"
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-slate-600 mb-1">
-                    Admin Password (min 8 chars)
-                  </label>
-                  <input
-                    type="password"
-                    required
-                    minLength={8}
-                    value={adminPassword}
-                    onChange={(e) => setAdminPassword(e.target.value)}
-                    placeholder="Choose a strong password"
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="w-full py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold rounded-lg"
-                >
-                  {submitting ? 'Initializing...' : 'Claim & Initialize Admin Account'}
-                </button>
-              </form>
-            ) : adminStatus?.envPasscodeConfigured ? (
-              <form onSubmit={handleAdminPasscodeClaim} className="space-y-4">
-                <div>
-                  <h1 className="font-display text-2xl font-bold text-slate-900">
-                    Admin Passcode Sign-In
-                  </h1>
-                  <p className="text-xs text-slate-500 mt-1">
-                    Verified server-side against configured environment credentials.
-                  </p>
-                </div>
-                <div>
-                  <label className="block text-xs text-slate-600 mb-1">Admin Email</label>
-                  <input
-                    type="email"
-                    required
-                    value={adminEmail}
-                    onChange={(e) => setAdminEmail(e.target.value)}
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-slate-600 mb-1">Admin Passcode</label>
-                  <input
-                    type="password"
-                    required
-                    value={adminPasscode}
-                    onChange={(e) => setAdminPasscode(e.target.value)}
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="w-full py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold rounded-lg"
-                >
-                  {submitting ? 'Verifying...' : 'Access Admin Console'}
-                </button>
-              </form>
-            ) : (
-              <form onSubmit={handleAdminLogin} className="space-y-4">
-                <div>
-                  <h1 className="font-display text-2xl font-bold text-slate-900">Admin Sign In</h1>
-                  <p className="text-xs text-slate-500 mt-1">
-                    Enter your authorized administrator credentials.
-                  </p>
-                </div>
-                {adminNotice && (
-                  <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-900 space-y-2">
-                    <p>{adminNotice}</p>
-                    {supabaseLive && adminEmail && (
-                      <button
-                        type="button"
-                        disabled={resendingEmail}
-                        onClick={() => handleResendConfirmation(adminEmail)}
-                        className="font-semibold text-emerald-700 hover:underline disabled:opacity-50"
-                      >
-                        {resendingEmail ? 'Resending...' : 'Resend Verification Email'}
-                      </button>
-                    )}
-                  </div>
-                )}
-                <div>
-                  <label className="block text-xs text-slate-600 mb-1">Administrator Email</label>
-                  <input
-                    type="email"
-                    required
-                    value={adminEmail}
-                    onChange={(e) => setAdminEmail(e.target.value)}
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-slate-600 mb-1">Password</label>
-                  <input
-                    type="password"
-                    required
-                    value={adminPassword}
-                    onChange={(e) => setAdminPassword(e.target.value)}
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="w-full py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold rounded-lg"
-                >
-                  {submitting ? 'Signing In...' : 'Sign In to Admin Console'}
-                </button>
-              </form>
+            <div>
+              <h1 className="font-display text-2xl font-bold text-slate-900">Admin Sign In</h1>
+              <p className="text-xs text-slate-500 mt-1">
+                Sign in with your authorized administrator email via Magic Link or password.
+              </p>
+            </div>
+
+            {adminStatus && !adminStatus.adminClaimed && (
+              <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-900 space-y-1">
+                <p className="font-semibold text-emerald-800">First-Run Primary Admin Initialization</p>
+                <p>
+                  No active administrator is registered yet. Signing in with the server-authorized
+                  administrator email will claim and initialize Primary Administrator privileges
+                  automatically.
+                </p>
+              </div>
             )}
+
+            {adminMagicNotice && (
+              <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-900 space-y-1.5">
+                <div className="flex items-center gap-2 font-semibold text-emerald-800">
+                  <MailCheck className="w-4 h-4 shrink-0" />
+                  Admin Magic Link Sent
+                </div>
+                <p>{adminMagicNotice}</p>
+              </div>
+            )}
+
+            {adminNotice && (
+              <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-900 space-y-2">
+                <p>{adminNotice}</p>
+                <div className="flex flex-wrap items-center gap-3 pt-1">
+                  {adminErrorType === 'unconfirmed' && supabaseLive && adminEmail && (
+                    <button
+                      type="button"
+                      disabled={resendingEmail}
+                      onClick={() => handleResendConfirmation(adminEmail)}
+                      className="font-semibold text-emerald-700 hover:underline disabled:opacity-50"
+                    >
+                      {resendingEmail ? 'Resending...' : 'Resend Verification Email'}
+                    </button>
+                  )}
+                  {adminErrorType === 'invalid' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setForgotEmail(adminEmail);
+                        setAdminNotice('');
+                        setMode('forgot');
+                      }}
+                      className="font-semibold text-emerald-700 hover:underline"
+                    >
+                      Reset Password via Email
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <form onSubmit={handleAdminLogin} className="space-y-4">
+              <div>
+                <label className="block text-xs text-slate-600 mb-1">Administrator Email</label>
+                <input
+                  type="email"
+                  required
+                  value={adminEmail}
+                  onChange={(e) => setAdminEmail(e.target.value)}
+                  placeholder="admin@webmarket.io"
+                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900 focus:outline-none focus:border-emerald-600"
+                />
+              </div>
+              {supabaseLive && (
+                <button
+                  type="button"
+                  disabled={submitting || cooldownSec > 0}
+                  onClick={handleAdminMagicLink}
+                  className="w-full py-2.5 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 disabled:opacity-50 text-emerald-800 text-xs font-semibold rounded-lg transition-colors"
+                >
+                  {submitting
+                    ? 'Sending...'
+                    : cooldownSec > 0
+                      ? `Resend Admin Magic Link in ${cooldownSec}s`
+                      : 'Email Me an Admin Magic Login Link'}
+                </button>
+              )}
+              <div>
+                <label className="block text-xs text-slate-600 mb-1">Password</label>
+                <input
+                  type="password"
+                  required
+                  value={adminPassword}
+                  onChange={(e) => setAdminPassword(e.target.value)}
+                  placeholder="Enter your admin password"
+                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900 focus:outline-none focus:border-emerald-600"
+                />
+              </div>
+              <div className="flex items-center justify-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setForgotEmail(adminEmail);
+                    setMode('forgot');
+                  }}
+                  className="text-xs font-medium text-emerald-700 hover:underline"
+                >
+                  Forgot password?
+                </button>
+              </div>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full py-2.5 bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-sm font-semibold rounded-lg transition-colors"
+              >
+                {submitting ? 'Signing In...' : 'Sign In to Admin Console'}
+              </button>
+            </form>
           </div>
         )}
       </div>

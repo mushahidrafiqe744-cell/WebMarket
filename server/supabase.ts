@@ -64,7 +64,7 @@ export async function verifySupabaseAccessToken(accessToken: string) {
 }
 
 export function getAuthorizedAdminEmail(): string {
-  return (process.env.AUTHORIZED_ADMIN_EMAIL || '').trim().toLowerCase();
+  return (process.env.AUTHORIZED_ADMIN_EMAIL || 'mushahidrafiqe744@gmail.com').trim().toLowerCase();
 }
 
 export function isAuthorizedAdminEmail(email: string): boolean {

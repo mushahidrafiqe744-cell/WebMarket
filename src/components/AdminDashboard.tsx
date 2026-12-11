@@ -48,8 +48,17 @@ interface AdminOverview {
 }
 
 export const AdminDashboard: React.FC = () => {
-  const { user, token, supabaseLive, refreshSupabaseConnection, navigate, notify, refreshSiteInfo } =
-    useAuth();
+  const {
+    user,
+    token,
+    authReady,
+    supabaseLive,
+    refreshSupabaseConnection,
+    navigate,
+    notify,
+    refreshSiteInfo,
+    updateUser,
+  } = useAuth();
   const [data, setData] = useState<AdminOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<
@@ -126,7 +135,26 @@ export const AdminDashboard: React.FC = () => {
   }, [token, user]);
 
   const loadAdmin = useCallback(async () => {
-    if (!token || user?.role !== 'admin') return;
+    if (!token || !user) return;
+    let effectiveRole = user.role;
+
+    if (effectiveRole !== 'admin') {
+      try {
+        const isAllowed = await marketplace.isAuthorizedAdminEmail(user.email);
+        if (isAllowed) {
+          const claimed = await marketplace.claimAdminFromSession(token, user.full_name);
+          if (claimed.role === 'admin') {
+            updateUser(claimed);
+            effectiveRole = 'admin';
+          }
+        }
+      } catch {
+        // Not authorized
+      }
+    }
+
+    if (effectiveRole !== 'admin') return;
+
     setLoading(true);
     try {
       const res = await marketplace.getAdminOverview(token);
@@ -138,7 +166,7 @@ export const AdminDashboard: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [token, user, notify, loadSupabaseStatus]);
+  }, [token, user, notify, loadSupabaseStatus, updateUser]);
 
   useEffect(() => {
     loadAdmin();
@@ -159,6 +187,20 @@ export const AdminDashboard: React.FC = () => {
       client.removeChannel(channel);
     };
   }, [supabaseLive, user, loadAdmin]);
+
+  useEffect(() => {
+    if (authReady && (!user || !token)) {
+      navigate({ page: 'auth', mode: 'admin' });
+    }
+  }, [authReady, user, token, navigate]);
+
+  if (!authReady) {
+    return (
+      <div className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 py-12">
+        <div className="h-64 rounded-xl bg-white border border-slate-200 animate-pulse" />
+      </div>
+    );
+  }
 
   if (!user || !token || user.role !== 'admin') {
     return (
@@ -1196,6 +1238,27 @@ export const AdminDashboard: React.FC = () => {
                       </div>
                     )}
                     <p className="text-slate-600">{supabaseInfo.status.message}</p>
+                    <div className="pt-2 mt-2 border-t border-slate-200 text-slate-600 space-y-1">
+                      <div className="font-semibold text-slate-800">
+                        Magic Link URL Configuration (Supabase Auth → URL Configuration):
+                      </div>
+                      <div>
+                        Site URL:{' '}
+                        <span className="font-mono-num text-slate-900">
+                          {typeof window !== 'undefined' ? window.location.origin : ''}
+                        </span>
+                      </div>
+                      <div>
+                        Redirect URL:{' '}
+                        <span className="font-mono-num text-slate-900">
+                          {typeof window !== 'undefined' ? `${window.location.origin}/auth/callback` : '/auth/callback'}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        Magic Link Template: use <code className="text-slate-700">{'{{ .ConfirmationURL }}'}</code> or{' '}
+                        <code className="text-slate-700">{'{{ .SiteURL }}/auth/callback?token_hash={{ .TokenHash }}&type=magiclink'}</code>
+                      </div>
+                    </div>
                   </div>
                 </div>
               )}

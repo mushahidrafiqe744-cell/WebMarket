@@ -7,6 +7,7 @@ import React from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { X } from 'lucide-react';
 import { AdminDashboard } from './components/AdminDashboard';
+import { AuthCallbackPage } from './components/AuthCallbackPage';
 import { AuthPage } from './components/AuthPage';
 import { BuyerDashboard } from './components/BuyerDashboard';
 import { ExplorePage } from './components/ExplorePage';
@@ -30,6 +31,8 @@ const MarketplaceShell: React.FC = () => {
         return <WebsiteDetailsPage listingId={route.id} />;
       case 'auth':
         return <AuthPage initialMode={route.mode} />;
+      case 'auth-callback':
+        return <AuthCallbackPage />;
       case 'buyer':
         return <BuyerDashboard />;
       case 'seller':

@@ -1,4 +1,5 @@
 import { apiRequest, uploadImageFile } from './api';
+import { isSupabaseClientConfigured } from './supabase/client';
 import {
   probeSupabaseTables,
   sbAdminCreateCategory,
@@ -35,7 +36,10 @@ import {
   sbLogin,
   sbLogout,
   sbRegister,
+  sbRegisterPasswordless,
   sbResendConfirmation,
+  sbSendAdminMagicLink,
+  sbSendMagicLink,
   sbSendMessage,
   sbSubmitPayment,
   sbToggleFavorite,
@@ -43,6 +47,7 @@ import {
   sbUpdatePassword,
   sbUpdateProfile,
   sbUploadImage,
+  getEmailCooldownRemaining,
   StorageBucketName,
 } from './supabase/dataService';
 import {
@@ -63,12 +68,28 @@ export const marketplace = {
   },
 
   async login(email: string, password: string): Promise<{ token: string; user: UserProfile }> {
-    if (await probeSupabaseTables()) {
+    if (isSupabaseClientConfigured() || (await probeSupabaseTables())) {
       return sbLogin(email, password);
     }
     return apiRequest<{ token: string; user: UserProfile }>('/api/auth/login', {
       method: 'POST',
       body: { email, password },
+    });
+  },
+
+  async registerPasswordless(input: {
+    full_name: string;
+    email: string;
+    role: 'buyer' | 'seller';
+    company?: string;
+  }): Promise<{ token?: string; user?: UserProfile; confirmationRequired?: boolean; email?: string; message?: string }> {
+    if (isSupabaseClientConfigured() || (await probeSupabaseTables())) {
+      return sbRegisterPasswordless(input);
+    }
+    // Local fallback when Supabase env is absent
+    return apiRequest<{ token: string; user: UserProfile }>('/api/auth/register', {
+      method: 'POST',
+      body: { ...input, password: crypto.randomUUID() },
     });
   },
 
@@ -79,7 +100,7 @@ export const marketplace = {
     role: 'buyer' | 'seller';
     company?: string;
   }): Promise<{ token?: string; user?: UserProfile; confirmationRequired?: boolean; message?: string }> {
-    if (await probeSupabaseTables()) {
+    if (isSupabaseClientConfigured() || (await probeSupabaseTables())) {
       return sbRegister(input);
     }
     return apiRequest<{ token: string; user: UserProfile }>('/api/auth/register', {
@@ -89,7 +110,7 @@ export const marketplace = {
   },
 
   async forgotPassword(email: string): Promise<{ message: string; isSupabaseRecovery: boolean }> {
-    if (await probeSupabaseTables()) {
+    if (isSupabaseClientConfigured() || (await probeSupabaseTables())) {
       const res = await sbForgotPassword(email);
       return { ...res, isSupabaseRecovery: true };
     }
@@ -112,7 +133,7 @@ export const marketplace = {
   },
 
   async logout(): Promise<void> {
-    if (await probeSupabaseTables()) {
+    if (isSupabaseClientConfigured() || (await probeSupabaseTables())) {
       await sbLogout();
     }
   },
@@ -122,7 +143,7 @@ export const marketplace = {
     envPasscodeConfigured: boolean;
     authorizedEmailConfigured?: boolean;
   }> {
-    if (await probeSupabaseTables()) {
+    if (isSupabaseClientConfigured() || (await probeSupabaseTables())) {
       return sbCheckAdminStatus();
     }
     return apiRequest('/api/auth/admin-status');
@@ -132,12 +153,32 @@ export const marketplace = {
     return sbResendConfirmation(email);
   },
 
+  async sendMagicLink(
+    email: string,
+    options?: {
+      role?: 'buyer' | 'seller';
+      full_name?: string;
+      company?: string;
+      shouldCreateUser?: boolean;
+    }
+  ): Promise<{ message: string; email: string }> {
+    return sbSendMagicLink(email, options);
+  },
+
+  async sendAdminMagicLink(email: string): Promise<{ message: string; email: string }> {
+    return sbSendAdminMagicLink(email);
+  },
+
+  getEmailCooldownRemaining(email: string, action = 'magiclink'): number {
+    return getEmailCooldownRemaining(email, action);
+  },
+
   async bootstrapAdmin(input: {
     full_name: string;
     email: string;
     password: string;
   }): Promise<{ token?: string; user?: UserProfile; confirmationRequired?: boolean; message?: string }> {
-    if (await probeSupabaseTables()) {
+    if (isSupabaseClientConfigured() || (await probeSupabaseTables())) {
       return sbClaimFirstAdmin(input);
     }
     return apiRequest('/api/admin/bootstrap', { method: 'POST', body: input });
@@ -145,6 +186,21 @@ export const marketplace = {
 
   async claimAdminFromSession(accessToken: string, fullName?: string): Promise<UserProfile> {
     return sbClaimAdminFromSession(accessToken, fullName);
+  },
+
+  async isAuthorizedAdminEmail(email: string): Promise<boolean> {
+    try {
+      const res = await fetch('/api/supabase/admin-precheck', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email.trim().toLowerCase() }),
+      });
+      if (!res.ok) return false;
+      const body = await res.json().catch(() => ({}));
+      return Boolean(body?.allowed);
+    } catch {
+      return false;
+    }
   },
 
   async claimAdminWithPasscode(input: {
@@ -160,7 +216,7 @@ export const marketplace = {
     token: string,
     patch: { full_name?: string; company?: string; bio?: string; avatar_url?: string }
   ): Promise<UserProfile> {
-    if (await probeSupabaseTables()) {
+    if (isSupabaseClientConfigured() || (await probeSupabaseTables())) {
       return sbUpdateProfile(userId, patch);
     }
     const res = await apiRequest<{ user: UserProfile }>('/api/auth/profile', {

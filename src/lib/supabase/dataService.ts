@@ -32,8 +32,8 @@ export async function probeSupabaseTables(force = false): Promise<boolean> {
     cachedTablesReady = false;
     return false;
   }
-  if (!force && cachedTablesReady !== null) {
-    return cachedTablesReady;
+  if (!force && cachedTablesReady === true) {
+    return true;
   }
   const client = createClient();
   if (!client) {
@@ -131,11 +131,24 @@ const emailActionTimestamps = new Map<string, number>();
 const EMAIL_COOLDOWN_MS = 60_000;
 let globalRateLimitUntil = 0;
 
+export function getAuthCallbackUrl(): string | undefined {
+  if (typeof window === 'undefined') return undefined;
+  return `${window.location.origin}/auth/callback`;
+}
+
+export function getEmailCooldownRemaining(email: string, action = 'magiclink'): number {
+  const globalRem = Math.ceil((globalRateLimitUntil - Date.now()) / 1000);
+  const key = `${action}:${email.trim().toLowerCase()}`;
+  const last = emailActionTimestamps.get(key) || 0;
+  const actionRem = Math.ceil((EMAIL_COOLDOWN_MS - (Date.now() - last)) / 1000);
+  return Math.max(0, globalRem, actionRem);
+}
+
 function assertEmailCooldown(action: string, email: string) {
   const globalRem = Math.ceil((globalRateLimitUntil - Date.now()) / 1000);
   if (globalRem > 0) {
     throw new Error(
-      `Supabase email rate limit active. Please wait ${globalRem}s before requesting another confirmation or reset email.`
+      `Supabase email rate limit active. Please wait ${globalRem}s before requesting another magic link or verification email.`
     );
   }
   const key = `${action}:${email.trim().toLowerCase()}`;
@@ -143,7 +156,7 @@ function assertEmailCooldown(action: string, email: string) {
   const remainingSec = Math.ceil((EMAIL_COOLDOWN_MS - (Date.now() - last)) / 1000);
   if (remainingSec > 0) {
     throw new Error(
-      `Please wait ${remainingSec}s before requesting another email for ${email.trim().toLowerCase()} to avoid Supabase rate limits.`
+      `Please wait ${remainingSec}s before requesting another link for ${email.trim().toLowerCase()} to avoid Supabase rate limits.`
     );
   }
 }
@@ -153,7 +166,10 @@ function markEmailSent(action: string, email: string) {
   emailActionTimestamps.set(key, Date.now());
 }
 
-export function formatSupabaseAuthError(err: { message?: string; code?: string; status?: number } | null | undefined, fallback: string): string {
+export function formatSupabaseAuthError(
+  err: { message?: string; code?: string; status?: number } | null | undefined,
+  fallback: string
+): string {
   const msg = (err?.message || '').toLowerCase();
   const code = (err?.code || '').toLowerCase();
   if (
@@ -162,21 +178,103 @@ export function formatSupabaseAuthError(err: { message?: string; code?: string; 
     msg.includes('rate limit')
   ) {
     globalRateLimitUntil = Date.now() + EMAIL_COOLDOWN_MS;
-    return 'Supabase email rate limit reached (too many confirmation or reset emails sent recently). Wait before requesting a new email, or sign in directly if your account is already confirmed.';
+    return 'Supabase email rate limit reached (too many links sent recently). Wait 60 seconds before requesting another email.';
+  }
+  if (
+    code === 'otp_expired' ||
+    msg.includes('token has expired') ||
+    msg.includes('email link is invalid or has expired') ||
+    (msg.includes('otp') && msg.includes('expired'))
+  ) {
+    return 'This magic login link has expired or has already been used. Request a fresh single-use link below.';
   }
   if (code === 'email_not_confirmed' || msg.includes('email not confirmed')) {
-    return 'Your email address is registered but not confirmed yet. Open the verification link in your inbox, then sign in.';
+    return 'Your email address is not verified yet. Open the magic link sent to your inbox to verify and sign in.';
   }
   if (code === 'invalid_credentials' || msg.includes('invalid login credentials')) {
     return 'Invalid email or password.';
   }
+  if (code === 'otp_disabled' || msg.includes('signups not allowed for otp')) {
+    return 'No account matches this email yet. Create an account on the Register tab first.';
+  }
   if (code === 'user_already_exists' || msg.includes('already registered')) {
-    return 'An account with this email already exists. Please sign in or reset your password.';
+    return 'An account with this email already exists. Use Magic Link Sign In to access your account.';
   }
   return err?.message || fallback;
 }
 
 // --- AUTH ---
+async function ensureSupabaseProfile(
+  client: NonNullable<ReturnType<typeof createClient>>,
+  authUser: {
+    id: string;
+    email?: string | null;
+    user_metadata?: Record<string, any>;
+  },
+  overrides?: {
+    full_name?: string;
+    role?: 'buyer' | 'seller';
+    company?: string;
+  }
+): Promise<any> {
+  const { data: existing, error: selErr } = await client
+    .from('profiles')
+    .select('*')
+    .eq('id', authUser.id)
+    .maybeSingle();
+
+  if (existing) {
+    return existing;
+  }
+
+  if (selErr && selErr.code !== 'PGRST116') {
+    throw new Error(selErr.message || 'Unable to read profile from Supabase.');
+  }
+
+  const cleanEmail = (authUser.email || '').trim().toLowerCase();
+  if (!cleanEmail) {
+    throw new Error('Authenticated user has no email address.');
+  }
+
+  const meta = authUser.user_metadata || {};
+  const reqRole = overrides?.role || meta.role;
+  const safeRole: 'buyer' | 'seller' = reqRole === 'seller' ? 'seller' : 'buyer';
+  const safeName =
+    (overrides?.full_name || meta.full_name || '').toString().trim() ||
+    cleanEmail.split('@')[0] ||
+    'WebMarket User';
+  const safeCompany = (overrides?.company ?? meta.company ?? '').toString().trim();
+
+  const { data: inserted, error: insErr } = await client
+    .from('profiles')
+    .insert({
+      id: authUser.id,
+      email: cleanEmail,
+      full_name: safeName,
+      role: safeRole,
+      company: safeCompany,
+    })
+    .select('*')
+    .single();
+
+  if (!insErr && inserted) {
+    return inserted;
+  }
+
+  // Handle race condition if database trigger inserted concurrently
+  const { data: refetch, error: refetchErr } = await client
+    .from('profiles')
+    .select('*')
+    .eq('id', authUser.id)
+    .maybeSingle();
+
+  if (refetch) {
+    return refetch;
+  }
+
+  throw new Error(insErr?.message || refetchErr?.message || 'Could not save user profile in Supabase.');
+}
+
 export async function sbGetCurrentSession(): Promise<{ token: string; user: UserProfile } | null> {
   const client = createClient();
   if (!client) return null;
@@ -184,13 +282,14 @@ export async function sbGetCurrentSession(): Promise<{ token: string; user: User
   const session = data.session;
   if (!session?.user) return null;
 
-  const { data: prof, error } = await client
-    .from('profiles')
-    .select('*')
-    .eq('id', session.user.id)
-    .maybeSingle();
+  let prof: any;
+  try {
+    prof = await ensureSupabaseProfile(client, session.user);
+  } catch {
+    return null;
+  }
 
-  if (error || !prof) return null;
+  if (!prof) return null;
   if (prof.status === 'suspended') {
     await client.auth.signOut();
     return null;
@@ -209,20 +308,60 @@ export async function sbLogin(email: string, password: string): Promise<{ token:
   if (error) throw new Error(formatSupabaseAuthError(error, 'Invalid email or password.'));
   if (!data.session || !data.user) throw new Error('No active session returned.');
 
-  const { data: prof, error: profErr } = await client
-    .from('profiles')
-    .select('*')
-    .eq('id', data.user.id)
-    .maybeSingle();
-
-  if (profErr || !prof) {
-    throw new Error('Account profile not found. Please contact support.');
-  }
+  const prof = await ensureSupabaseProfile(client, data.user);
   if (prof.status === 'suspended') {
     await client.auth.signOut();
     throw new Error('This account has been suspended by an administrator.');
   }
   return { token: data.session.access_token, user: mapProfile(prof) };
+}
+
+export async function sbRegisterPasswordless(input: {
+  full_name: string;
+  email: string;
+  role: 'buyer' | 'seller';
+  company?: string;
+}): Promise<{ confirmationRequired: boolean; email: string; message: string }> {
+  const client = createClient();
+  if (!client) throw new Error('Supabase client is not configured.');
+
+  const cleanEmail = input.email.trim().toLowerCase();
+  const safeName = input.full_name.trim();
+  const safeRole: 'buyer' | 'seller' = input.role === 'seller' ? 'seller' : 'buyer';
+  const safeCompany = (input.company || '').trim();
+
+  if (safeName.length < 2) {
+    throw new Error('Please enter your full name (at least 2 characters).');
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    throw new Error('Please enter a valid email address.');
+  }
+
+  assertEmailCooldown('magiclink', cleanEmail);
+
+  const { error } = await client.auth.signInWithOtp({
+    email: cleanEmail,
+    options: {
+      emailRedirectTo: getAuthCallbackUrl(),
+      shouldCreateUser: true,
+      data: {
+        full_name: safeName,
+        role: safeRole,
+        company: safeCompany,
+      },
+    },
+  });
+
+  if (error) {
+    throw new Error(formatSupabaseAuthError(error, 'Could not send magic registration link.'));
+  }
+
+  markEmailSent('magiclink', cleanEmail);
+  return {
+    confirmationRequired: true,
+    email: cleanEmail,
+    message: `Account initialized for ${safeName}. We sent a single-use Magic Login Link to ${cleanEmail} — click it to sign in straight to your dashboard.`,
+  };
 }
 
 export async function sbRegister(input: {
@@ -239,15 +378,18 @@ export async function sbRegister(input: {
   assertEmailCooldown('signup', cleanEmail);
 
   const safeRole = input.role === 'seller' ? 'seller' : 'buyer';
+  const safeName = input.full_name.trim();
+  const safeCompany = (input.company || '').trim();
+
   const { data, error } = await client.auth.signUp({
     email: cleanEmail,
     password: input.password,
     options: {
-      emailRedirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
+      emailRedirectTo: getAuthCallbackUrl(),
       data: {
-        full_name: input.full_name.trim(),
+        full_name: safeName,
         role: safeRole,
-        company: (input.company || '').trim(),
+        company: safeCompany,
       },
     },
   });
@@ -256,7 +398,7 @@ export async function sbRegister(input: {
 
   if (Array.isArray(data.user.identities) && data.user.identities.length === 0) {
     throw new Error(
-      'An account with this email already exists. Please sign in or use Reset Password.'
+      'An account with this email already exists. Use Magic Link Sign In to access your account.'
     );
   }
 
@@ -265,34 +407,105 @@ export async function sbRegister(input: {
     return {
       confirmationRequired: true,
       message:
-        'Account created! Check your email inbox (and spam folder) to confirm your email address, then sign in.',
+        'Account saved in Supabase! Open the verification link sent to your email inbox to sign in automatically.',
     };
   }
 
-  // Ensure profile exists (handled by trigger, with fallback insert if needed)
-  let { data: prof } = await client
-    .from('profiles')
-    .select('*')
-    .eq('id', data.user.id)
-    .maybeSingle();
-
-  if (!prof) {
-    const { data: inserted, error: insErr } = await client
-      .from('profiles')
-      .insert({
-        id: data.user.id,
-        email: cleanEmail,
-        full_name: input.full_name.trim(),
-        role: safeRole,
-        company: (input.company || '').trim(),
-      })
-      .select()
-      .single();
-    if (insErr) throw new Error(insErr.message);
-    prof = inserted;
-  }
+  const prof = await ensureSupabaseProfile(client, data.user, {
+    full_name: safeName,
+    role: safeRole,
+    company: safeCompany,
+  });
 
   return { token: data.session.access_token, user: mapProfile(prof) };
+}
+
+export async function sbSendMagicLink(
+  email: string,
+  options?: {
+    role?: 'buyer' | 'seller';
+    full_name?: string;
+    company?: string;
+    shouldCreateUser?: boolean;
+  }
+): Promise<{ message: string; email: string }> {
+  const client = createClient();
+  if (!client) throw new Error('Supabase client is not configured.');
+  const cleanEmail = email.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    throw new Error('Please enter a valid email address first.');
+  }
+  assertEmailCooldown('magiclink', cleanEmail);
+
+  const hasCustomMetadata = Boolean(options?.full_name?.trim() || options?.role || options?.company);
+  const metadataPayload = hasCustomMetadata
+    ? {
+        data: {
+          ...(options?.full_name?.trim() ? { full_name: options.full_name.trim() } : {}),
+          ...(options?.role ? { role: options.role === 'seller' ? 'seller' : 'buyer' } : {}),
+          ...(options?.company !== undefined ? { company: options.company.trim() } : {}),
+        },
+      }
+    : {};
+
+  const { error } = await client.auth.signInWithOtp({
+    email: cleanEmail,
+    options: {
+      emailRedirectTo: getAuthCallbackUrl(),
+      shouldCreateUser: options?.shouldCreateUser ?? true,
+      ...metadataPayload,
+    },
+  });
+  if (error) {
+    throw new Error(formatSupabaseAuthError(error, 'Could not send magic login link.'));
+  }
+  markEmailSent('magiclink', cleanEmail);
+  return {
+    email: cleanEmail,
+    message: `Single-use Magic Login Link sent to ${cleanEmail}. Click the link in your inbox to enter your dashboard automatically.`,
+  };
+}
+
+export async function sbSendAdminMagicLink(email: string): Promise<{ message: string; email: string }> {
+  const client = createClient();
+  if (!client) throw new Error('Supabase client is not configured.');
+  const cleanEmail = email.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    throw new Error('Please enter a valid administrator email address.');
+  }
+
+  const precheckRes = await fetch('/api/supabase/admin-precheck', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: cleanEmail }),
+  });
+  const precheckBody = await precheckRes.json().catch(() => ({}));
+  if (!precheckRes.ok || !precheckBody?.allowed) {
+    throw new Error(
+      precheckBody?.error || 'This email is not authorized for marketplace administration.'
+    );
+  }
+
+  assertEmailCooldown('magiclink', cleanEmail);
+  const { error } = await client.auth.signInWithOtp({
+    email: cleanEmail,
+    options: {
+      emailRedirectTo: getAuthCallbackUrl(),
+      shouldCreateUser: true,
+      data: {
+        role: 'buyer',
+        company: 'WebMarket Operations',
+      },
+    },
+  });
+  if (error) {
+    throw new Error(formatSupabaseAuthError(error, 'Could not send admin magic login link.'));
+  }
+  markEmailSent('magiclink', cleanEmail);
+  return {
+    email: cleanEmail,
+    message: `Admin Magic Login Link sent to ${cleanEmail}. Open the link in your inbox to enter the Admin Console automatically.`,
+  };
 }
 
 export async function sbResendConfirmation(email: string): Promise<{ message: string }> {
@@ -305,7 +518,7 @@ export async function sbResendConfirmation(email: string): Promise<{ message: st
     type: 'signup',
     email: cleanEmail,
     options: {
-      emailRedirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
+      emailRedirectTo: getAuthCallbackUrl(),
     },
   });
   if (error) throw new Error(formatSupabaseAuthError(error, 'Could not resend confirmation email.'));
@@ -320,7 +533,7 @@ export async function sbForgotPassword(email: string): Promise<{ message: string
   assertEmailCooldown('recovery', cleanEmail);
 
   const { error } = await client.auth.resetPasswordForEmail(cleanEmail, {
-    redirectTo: window.location.origin,
+    redirectTo: getAuthCallbackUrl(),
   });
   if (error) throw new Error(formatSupabaseAuthError(error, 'Could not send reset email.'));
   markEmailSent('recovery', cleanEmail);
@@ -432,7 +645,7 @@ export async function sbClaimFirstAdmin(input: {
       email: cleanEmail,
       password: input.password,
       options: {
-        emailRedirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
+        emailRedirectTo: getAuthCallbackUrl(),
         data: {
           full_name: input.full_name.trim(),
           role: 'buyer',
@@ -449,7 +662,7 @@ export async function sbClaimFirstAdmin(input: {
       signUpRes.data.user.identities.length === 0
     ) {
       throw new Error(
-        'This administrator email is already registered in Supabase Auth. Please enter its existing password (or use Reset Password) to sign in and claim Admin access.'
+        'This administrator email is already registered in Supabase Auth. Use your existing password or request an Admin Magic Login Link.'
       );
     }
     if (!signUpRes.data.session) {
@@ -457,7 +670,7 @@ export async function sbClaimFirstAdmin(input: {
       return {
         confirmationRequired: true,
         message:
-          'Verification email sent to your authorized admin email. Open the link in your inbox, then sign in on the Admin tab to activate your Admin console.',
+          'Verification email sent to your authorized admin email. Open the link in your inbox to enter the Admin console automatically.',
       };
     }
     activeSession = signUpRes.data.session;
