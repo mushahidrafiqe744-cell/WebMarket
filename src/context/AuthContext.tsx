@@ -249,7 +249,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!active) return;
       setSupabaseLive(ready);
 
-      if (ready) {
+      if (ready || client) {
         const current = await sbGetCurrentSession();
         if (active && current) {
           const hydrated = await hydrateAuthorizedAdminIfNeeded(current);

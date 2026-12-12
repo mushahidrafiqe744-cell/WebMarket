@@ -16,7 +16,11 @@ interface CheckResult {
 }
 
 const SUPABASE_URL = (process.env.VITE_SUPABASE_URL || '').trim();
-const SUPABASE_ANON_KEY = (process.env.VITE_SUPABASE_PUBLISHABLE_KEY || '').trim();
+const SUPABASE_ANON_KEY = (
+  process.env.VITE_SUPABASE_ANON_KEY ||
+  process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+  ''
+).trim();
 const SERVICE_ROLE_KEY = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
 const AUTHORIZED_ADMIN_EMAIL = (process.env.AUTHORIZED_ADMIN_EMAIL || '').trim().toLowerCase();
 const SERVER_BASE = (process.env.VERIFY_SERVER_URL || 'http://127.0.0.1:3000').replace(/\/$/, '');

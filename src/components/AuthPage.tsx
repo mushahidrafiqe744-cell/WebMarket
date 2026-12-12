@@ -36,6 +36,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
   const [regRole, setRegRole] = useState<'buyer' | 'seller'>('buyer');
   const [regCompany, setRegCompany] = useState('');
   const [regNotice, setRegNotice] = useState('');
+  const [regError, setRegError] = useState('');
   const [regMagicSentEmail, setRegMagicSentEmail] = useState('');
 
   // Forgot Password (legacy fallback)
@@ -147,6 +148,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
       } else if (lower.includes('invalid email or password') || lower.includes('invalid login credentials')) {
         setLoginErrorType('invalid');
         setLoginNotice('Invalid email or password. Please check your credentials or reset your password.');
+      } else {
+        setLoginErrorType('invalid');
+        setLoginNotice(msg);
       }
       notify('error', msg);
     } finally {
@@ -158,11 +162,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
     e.preventDefault();
     const trimmedPassword = regPassword.trim();
     if (trimmedPassword.length > 0 && trimmedPassword.length < 6) {
-      notify('error', 'Password must be at least 6 characters (or leave blank for Magic Link only).');
+      const msg = 'Password must be at least 6 characters (or leave blank for Magic Link only).';
+      setRegError(msg);
+      notify('error', msg);
       return;
     }
     setSubmitting(true);
     setRegNotice('');
+    setRegError('');
     try {
       const res =
         trimmedPassword.length >= 6
@@ -196,7 +203,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
         routeAfterAuth(res.user);
       }
     } catch (err: any) {
-      notify('error', err.message || 'Registration failed.');
+      const msg = err.message || 'Registration failed.';
+      setRegError(msg);
+      notify('error', msg);
     } finally {
       setSubmitting(false);
     }
@@ -486,6 +495,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
                 Enter your name and email—we&apos;ll send a secure single-use Magic Login Link directly to your dashboard.
               </p>
             </div>
+
+            {regError && (
+              <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-900">
+                {regError}
+              </div>
+            )}
 
             {regNotice && (
               <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-900 space-y-2">

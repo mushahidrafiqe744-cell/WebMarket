@@ -228,6 +228,11 @@ async function ensureSupabaseProfile(
   }
 
   if (selErr && selErr.code !== 'PGRST116') {
+    if (selErr.code === 'PGRST205' || selErr.code === '42P01') {
+      throw new Error(
+        'Database tables are not initialized yet. Please run the WebMarket SQL schema in Supabase SQL Editor first.'
+      );
+    }
     throw new Error(selErr.message || 'Unable to read profile from Supabase.');
   }
 
@@ -598,6 +603,15 @@ export async function sbClaimAdminFromSession(
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
+    if (res.status === 404) {
+      const client = createClient();
+      if (client) {
+        const { data: claimed, error: rpcErr } = await client.rpc('claim_first_admin');
+        if (!rpcErr && claimed) {
+          return mapProfile(claimed);
+        }
+      }
+    }
     throw new Error(body?.error || 'Could not claim administrator access.');
   }
   return mapProfile(body.user);

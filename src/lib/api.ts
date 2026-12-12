@@ -32,7 +32,7 @@ export async function apiRequest<T>(
   if (!res.ok) {
     const fallbackMsg =
       res.status === 404
-        ? `Resource or endpoint not found (${path})`
+        ? `API endpoint unavailable (${path}). Please ensure the server is running and database setup is complete.`
         : `Request failed with status ${res.status}`;
     throw new ApiError(data?.error || fallbackMsg, res.status);
   }

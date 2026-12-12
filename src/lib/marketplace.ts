@@ -1,5 +1,4 @@
 import { apiRequest, uploadImageFile } from './api';
-import { isSupabaseClientConfigured } from './supabase/client';
 import {
   probeSupabaseTables,
   sbAdminCreateCategory,
@@ -68,13 +67,7 @@ export const marketplace = {
   },
 
   async login(email: string, password: string): Promise<{ token: string; user: UserProfile }> {
-    if (isSupabaseClientConfigured() || (await probeSupabaseTables())) {
-      return sbLogin(email, password);
-    }
-    return apiRequest<{ token: string; user: UserProfile }>('/api/auth/login', {
-      method: 'POST',
-      body: { email, password },
-    });
+    return sbLogin(email, password);
   },
 
   async registerPasswordless(input: {
@@ -83,14 +76,7 @@ export const marketplace = {
     role: 'buyer' | 'seller';
     company?: string;
   }): Promise<{ token?: string; user?: UserProfile; confirmationRequired?: boolean; email?: string; message?: string }> {
-    if (isSupabaseClientConfigured() || (await probeSupabaseTables())) {
-      return sbRegisterPasswordless(input);
-    }
-    // Local fallback when Supabase env is absent
-    return apiRequest<{ token: string; user: UserProfile }>('/api/auth/register', {
-      method: 'POST',
-      body: { ...input, password: crypto.randomUUID() },
-    });
+    return sbRegisterPasswordless(input);
   },
 
   async register(input: {
@@ -100,32 +86,16 @@ export const marketplace = {
     role: 'buyer' | 'seller';
     company?: string;
   }): Promise<{ token?: string; user?: UserProfile; confirmationRequired?: boolean; message?: string }> {
-    if (isSupabaseClientConfigured() || (await probeSupabaseTables())) {
-      return sbRegister(input);
-    }
-    return apiRequest<{ token: string; user: UserProfile }>('/api/auth/register', {
-      method: 'POST',
-      body: input,
-    });
+    return sbRegister(input);
   },
 
   async forgotPassword(email: string): Promise<{ message: string; isSupabaseRecovery: boolean }> {
-    if (isSupabaseClientConfigured() || (await probeSupabaseTables())) {
-      const res = await sbForgotPassword(email);
-      return { ...res, isSupabaseRecovery: true };
-    }
-    const res = await apiRequest<{ message: string }>('/api/auth/forgot-password', {
-      method: 'POST',
-      body: { email },
-    });
-    return { ...res, isSupabaseRecovery: false };
+    const res = await sbForgotPassword(email);
+    return { ...res, isSupabaseRecovery: true };
   },
 
-  async resetPasswordWithCode(email: string, code: string, newPassword: string): Promise<{ message: string }> {
-    return apiRequest<{ message: string }>('/api/auth/reset-password', {
-      method: 'POST',
-      body: { email, code, newPassword },
-    });
+  async resetPasswordWithCode(_email: string, _code: string, newPassword: string): Promise<{ message: string }> {
+    return sbUpdatePassword(newPassword);
   },
 
   async updateSupabasePassword(newPassword: string): Promise<{ message: string }> {
@@ -133,9 +103,7 @@ export const marketplace = {
   },
 
   async logout(): Promise<void> {
-    if (isSupabaseClientConfigured() || (await probeSupabaseTables())) {
-      await sbLogout();
-    }
+    await sbLogout();
   },
 
   async checkAdminStatus(): Promise<{
@@ -143,10 +111,7 @@ export const marketplace = {
     envPasscodeConfigured: boolean;
     authorizedEmailConfigured?: boolean;
   }> {
-    if (isSupabaseClientConfigured() || (await probeSupabaseTables())) {
-      return sbCheckAdminStatus();
-    }
-    return apiRequest('/api/auth/admin-status');
+    return sbCheckAdminStatus();
   },
 
   async resendConfirmation(email: string): Promise<{ message: string }> {
@@ -178,10 +143,7 @@ export const marketplace = {
     email: string;
     password: string;
   }): Promise<{ token?: string; user?: UserProfile; confirmationRequired?: boolean; message?: string }> {
-    if (isSupabaseClientConfigured() || (await probeSupabaseTables())) {
-      return sbClaimFirstAdmin(input);
-    }
-    return apiRequest('/api/admin/bootstrap', { method: 'POST', body: input });
+    return sbClaimFirstAdmin(input);
   },
 
   async claimAdminFromSession(accessToken: string, fullName?: string): Promise<UserProfile> {
@@ -213,18 +175,10 @@ export const marketplace = {
 
   async updateProfile(
     userId: string,
-    token: string,
+    _token: string,
     patch: { full_name?: string; company?: string; bio?: string; avatar_url?: string }
   ): Promise<UserProfile> {
-    if (isSupabaseClientConfigured() || (await probeSupabaseTables())) {
-      return sbUpdateProfile(userId, patch);
-    }
-    const res = await apiRequest<{ user: UserProfile }>('/api/auth/profile', {
-      method: 'PATCH',
-      body: patch,
-      token,
-    });
-    return res.user;
+    return sbUpdateProfile(userId, patch);
   },
 
   async uploadImage(
