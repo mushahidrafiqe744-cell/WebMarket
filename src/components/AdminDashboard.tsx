@@ -25,6 +25,7 @@ import {
   UserRole,
   WebsiteListing,
 } from '../types';
+import { UserAvatar } from './UserAvatar';
 
 interface AdminOverview {
   stats: {
@@ -411,12 +412,18 @@ export const AdminDashboard: React.FC = () => {
 
   return (
     <div className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
-      <div className="border-b border-slate-200 pb-6">
-        <div className="inline-flex items-center gap-2 text-xs font-semibold text-emerald-700 mb-1">
-          <ShieldCheck className="w-4 h-4" />
-          Protected Administrator Console
+      <div className="border-b border-slate-200 pb-6 flex items-center gap-4">
+        <UserAvatar src={user.avatar_url} name={user.full_name} size="lg" />
+        <div>
+          <div className="inline-flex items-center gap-2 text-xs font-semibold text-emerald-700 mb-1">
+            <ShieldCheck className="w-4 h-4" />
+            Protected Administrator Console
+          </div>
+          <h1 className="font-display text-3xl font-bold text-slate-900">WebMarket Operations</h1>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Signed in as {user.full_name} ({user.email})
+          </p>
         </div>
-        <h1 className="font-display text-3xl font-bold text-slate-900">WebMarket Operations</h1>
       </div>
 
       {/* Stats Grid */}
@@ -762,8 +769,13 @@ export const AdminDashboard: React.FC = () => {
                     {filteredUsers.map((u) => (
                       <tr key={u.id} className="hover:bg-slate-50/80">
                         <td className="py-3.5 px-5">
-                          <div className="font-medium text-slate-900">{u.full_name}</div>
-                          <div className="text-xs text-slate-500">{u.email}</div>
+                          <div className="flex items-center gap-3">
+                            <UserAvatar src={u.avatar_url} name={u.full_name} size="sm" />
+                            <div className="min-w-0">
+                              <div className="font-medium text-slate-900 truncate">{u.full_name}</div>
+                              <div className="text-xs text-slate-500 truncate">{u.email}</div>
+                            </div>
+                          </div>
                         </td>
                         <td className="py-3.5 px-5">
                           {u.id === user.id ? (

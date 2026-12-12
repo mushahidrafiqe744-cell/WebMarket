@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { RotateCcw, Search, SlidersHorizontal } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { marketplace } from '../lib/marketplace';
 import { WebsiteListing } from '../types';
+import { EASE_OUT_EXPO } from './MotionPrimitives';
 import { WebsiteCard } from './WebsiteCard';
 
 interface ExplorePageProps {
@@ -40,6 +42,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({ initialQuery = '', ini
   const [websites, setWebsites] = useState<WebsiteListing[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [resetSpin, setResetSpin] = useState(0);
 
   useEffect(() => {
     setQuery(initialQuery);
@@ -80,6 +83,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({ initialQuery = '', ini
   const categories = useMemo(() => siteInfo?.categories || [], [siteInfo]);
 
   const resetFilters = () => {
+    setResetSpin((s) => s + 1);
     setQuery('');
     setCategory('all');
     setTech('All Technologies');
@@ -89,7 +93,12 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({ initialQuery = '', ini
 
   return (
     <div className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-8">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+      <motion.div
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.4, ease: EASE_OUT_EXPO }}
+        className="flex flex-col md:flex-row md:items-end justify-between gap-4"
+      >
         <div>
           <h1 className="font-display text-3xl sm:text-4xl font-bold text-slate-900 tracking-tight">
             Explore Approved Websites
@@ -101,10 +110,15 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({ initialQuery = '', ini
         <div className="font-mono-num text-sm text-slate-500">
           {loading ? 'Loading...' : `${websites.length} listing${websites.length === 1 ? '' : 's'} found`}
         </div>
-      </div>
+      </motion.div>
 
       {/* Filter Toolbar */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-4 shadow-xs">
+      <motion.div
+        initial={{ opacity: 0, y: 14 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.45, delay: 0.06, ease: EASE_OUT_EXPO }}
+        className="bg-white border border-slate-200 rounded-xl p-4 space-y-4 shadow-xs"
+      >
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
           {/* Search Input */}
           <div className="md:col-span-5 relative flex items-center">
@@ -164,15 +178,22 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({ initialQuery = '', ini
               <option value="price_asc">Sort: Lowest Price</option>
               <option value="price_desc">Sort: Highest Price</option>
             </select>
-            <button
+            <motion.button
               type="button"
+              whileTap={{ scale: 0.9 }}
               onClick={resetFilters}
               title="Reset filters"
               aria-label="Reset filters"
               className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-600 hover:text-slate-900 hover:border-slate-300 shrink-0"
             >
-              <RotateCcw className="w-4 h-4" />
-            </button>
+              <motion.span
+                animate={{ rotate: resetSpin * -360 }}
+                transition={{ duration: 0.45, ease: EASE_OUT_EXPO }}
+                className="inline-flex"
+              >
+                <RotateCcw className="w-4 h-4" />
+              </motion.span>
+            </motion.button>
           </div>
         </div>
 
@@ -182,33 +203,52 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({ initialQuery = '', ini
             <SlidersHorizontal className="w-3.5 h-3.5" />
             Category:
           </span>
-          <button
+          <motion.button
             type="button"
+            whileTap={{ scale: 0.96 }}
             onClick={() => setCategory('all')}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            className={`relative px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
               category === 'all'
-                ? 'bg-emerald-600 text-white'
+                ? 'text-white'
                 : 'bg-slate-100 text-slate-700 hover:bg-emerald-50 hover:text-emerald-800'
             }`}
           >
-            All
-          </button>
-          {categories.map((cat) => (
-            <button
-              key={cat.id}
-              type="button"
-              onClick={() => setCategory(cat.id)}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                category === cat.id || category === cat.slug
-                  ? 'bg-emerald-600 text-white'
-                  : 'bg-slate-100 text-slate-700 hover:bg-emerald-50 hover:text-emerald-800'
-              }`}
-            >
-              {cat.name}
-            </button>
-          ))}
+            {category === 'all' && (
+              <motion.span
+                layoutId="explore-category-pill"
+                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                className="absolute inset-0 bg-emerald-600 rounded-md"
+              />
+            )}
+            <span className="relative z-10">All</span>
+          </motion.button>
+          {categories.map((cat) => {
+            const selected = category === cat.id || category === cat.slug;
+            return (
+              <motion.button
+                key={cat.id}
+                type="button"
+                whileTap={{ scale: 0.96 }}
+                onClick={() => setCategory(cat.id)}
+                className={`relative px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  selected
+                    ? 'text-white'
+                    : 'bg-slate-100 text-slate-700 hover:bg-emerald-50 hover:text-emerald-800'
+                }`}
+              >
+                {selected && (
+                  <motion.span
+                    layoutId="explore-category-pill"
+                    transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                    className="absolute inset-0 bg-emerald-600 rounded-md"
+                  />
+                )}
+                <span className="relative z-10">{cat.name}</span>
+              </motion.button>
+            );
+          })}
         </div>
-      </div>
+      </motion.div>
 
       {/* Results */}
       {error && (
@@ -227,7 +267,12 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({ initialQuery = '', ini
           ))}
         </div>
       ) : websites.length === 0 ? (
-        <div className="bg-white border border-slate-200 rounded-xl p-12 text-center space-y-4">
+        <motion.div
+          initial={{ opacity: 0, scale: 0.97, y: 12 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          transition={{ duration: 0.35, ease: EASE_OUT_EXPO }}
+          className="bg-white border border-slate-200 rounded-xl p-12 text-center space-y-4"
+        >
           <h3 className="font-display text-xl font-semibold text-slate-900">
             No websites match these filters
           </h3>
@@ -235,20 +280,24 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({ initialQuery = '', ini
             Try clearing your search keyword, selecting another category, or expanding your price
             budget.
           </p>
-          <button
+          <motion.button
             type="button"
+            whileHover={{ y: -1 }}
+            whileTap={{ scale: 0.97 }}
             onClick={resetFilters}
             className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold rounded-lg transition-colors"
           >
             Reset All Filters
-          </button>
-        </div>
+          </motion.button>
+        </motion.div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {websites.map((item) => (
-            <WebsiteCard key={item.id} listing={item} />
-          ))}
-        </div>
+        <motion.div layout className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          <AnimatePresence mode="popLayout">
+            {websites.map((item, idx) => (
+              <WebsiteCard key={item.id} listing={item} index={idx} />
+            ))}
+          </AnimatePresence>
+        </motion.div>
       )}
     </div>
   );

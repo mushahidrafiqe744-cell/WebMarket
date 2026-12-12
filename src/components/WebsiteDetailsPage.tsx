@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
   Check,
@@ -20,6 +21,8 @@ import {
   ReviewRecord,
   WebsiteListing,
 } from '../types';
+import { EASE_OUT_EXPO } from './MotionPrimitives';
+import { UserAvatar } from './UserAvatar';
 
 interface WebsiteDetailsPageProps {
   listingId: string;
@@ -242,27 +245,41 @@ export const WebsiteDetailsPage: React.FC<WebsiteDetailsPageProps> = ({ listingI
 
   return (
     <div className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-12">
-      <button
+      <motion.button
         type="button"
+        whileHover={{ x: -3 }}
+        whileTap={{ scale: 0.97 }}
         onClick={() => navigate({ page: 'explore' })}
         className="inline-flex items-center gap-2 text-sm text-slate-600 hover:text-emerald-700 transition-colors font-medium"
       >
         <ArrowLeft className="w-4 h-4" />
         Back to Explore Websites
-      </button>
+      </motion.button>
 
       {/* Main Split: Gallery Left + Contiguous Purchase Module Right */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
         {/* Left: Screenshots & Overview */}
-        <div className="lg:col-span-7 space-y-6">
+        <motion.div
+          initial={{ opacity: 0, y: 16 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.45, ease: EASE_OUT_EXPO }}
+          className="lg:col-span-7 space-y-6"
+        >
           <div className="rounded-xl overflow-hidden border border-slate-200 bg-white aspect-[4/3]">
             {activeImg ? (
-              <img
-                src={activeImg}
-                alt={website.title}
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover"
-              />
+              <AnimatePresence mode="wait">
+                <motion.img
+                  key={activeImg}
+                  src={activeImg}
+                  alt={website.title}
+                  referrerPolicy="no-referrer"
+                  initial={{ opacity: 0, scale: 1.02 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.25, ease: EASE_OUT_EXPO }}
+                  className="w-full h-full object-cover"
+                />
+              </AnimatePresence>
             ) : (
               <div className="w-full h-full flex items-center justify-center bg-slate-100">
                 <Globe className="w-10 h-10 text-emerald-600" />
@@ -273,9 +290,11 @@ export const WebsiteDetailsPage: React.FC<WebsiteDetailsPageProps> = ({ listingI
           {gallery.length > 1 && (
             <div className="flex items-center gap-3 overflow-x-auto pb-1">
               {gallery.map((imgUrl, idx) => (
-                <button
+                <motion.button
                   key={`${imgUrl}-${idx}`}
                   type="button"
+                  whileHover={{ scale: 1.04 }}
+                  whileTap={{ scale: 0.94 }}
                   onClick={() => setActiveImg(imgUrl)}
                   className={`w-24 aspect-[4/3] rounded-lg overflow-hidden border transition-all shrink-0 ${
                     activeImg === imgUrl
@@ -289,7 +308,7 @@ export const WebsiteDetailsPage: React.FC<WebsiteDetailsPageProps> = ({ listingI
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover"
                   />
-                </button>
+                </motion.button>
               ))}
             </div>
           )}
@@ -312,19 +331,31 @@ export const WebsiteDetailsPage: React.FC<WebsiteDetailsPageProps> = ({ listingI
                 </h3>
                 <ul className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {website.features.map((feat, idx) => (
-                    <li key={idx} className="flex items-start gap-2.5 text-sm text-slate-700">
+                    <motion.li
+                      key={idx}
+                      initial={{ opacity: 0, x: -8 }}
+                      whileInView={{ opacity: 1, x: 0 }}
+                      viewport={{ once: true, amount: 0.2 }}
+                      transition={{ duration: 0.35, delay: idx * 0.04, ease: EASE_OUT_EXPO }}
+                      className="flex items-start gap-2.5 text-sm text-slate-700"
+                    >
                       <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                       <span>{feat}</span>
-                    </li>
+                    </motion.li>
                   ))}
                 </ul>
               </div>
             )}
           </div>
-        </div>
+        </motion.div>
 
         {/* Right: Contiguous Purchase Module */}
-        <aside className="lg:col-span-5 lg:sticky lg:top-24 space-y-6">
+        <motion.aside
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.5, delay: 0.08, ease: EASE_OUT_EXPO }}
+          className="lg:col-span-5 lg:sticky lg:top-24 space-y-6"
+        >
           <div className="bg-white border border-slate-200 rounded-xl p-6 sm:p-7 space-y-6 shadow-xs">
             <div>
               <div className="flex items-center gap-2 text-xs text-slate-500 mb-2">
@@ -354,8 +385,9 @@ export const WebsiteDetailsPage: React.FC<WebsiteDetailsPageProps> = ({ listingI
                   ${website.price.toLocaleString()}
                 </div>
               </div>
-              <button
+              <motion.button
                 type="button"
+                whileTap={{ scale: 0.92 }}
                 onClick={() => toggleFavorite(website.id)}
                 className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border text-xs font-semibold transition-colors ${
                   isFav
@@ -363,9 +395,15 @@ export const WebsiteDetailsPage: React.FC<WebsiteDetailsPageProps> = ({ listingI
                     : 'bg-white border-slate-200 text-slate-700 hover:border-emerald-400'
                 }`}
               >
-                <Heart className={`w-4 h-4 ${isFav ? 'fill-current text-emerald-600' : ''}`} />
+                <motion.span
+                  animate={{ scale: isFav ? [1, 1.32, 1] : 1 }}
+                  transition={{ duration: 0.28, ease: EASE_OUT_EXPO }}
+                  className="inline-flex"
+                >
+                  <Heart className={`w-4 h-4 ${isFav ? 'fill-current text-emerald-600' : ''}`} />
+                </motion.span>
                 {isFav ? 'Saved' : 'Save'}
-              </button>
+              </motion.button>
             </div>
 
             {/* Financial / Traffic Metrics */}
@@ -398,17 +436,21 @@ export const WebsiteDetailsPage: React.FC<WebsiteDetailsPageProps> = ({ listingI
 
             {/* Primary Actions */}
             <div className="space-y-3 pt-2">
-              <button
+              <motion.button
                 type="button"
+                whileHover={{ y: -1 }}
+                whileTap={{ scale: 0.98 }}
                 onClick={handleOpenBuy}
-                className="w-full py-3 px-5 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold rounded-lg transition-colors"
+                className="w-full py-3 px-5 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold rounded-lg transition-colors shadow-xs"
               >
                 Buy Now — ${website.price.toLocaleString()}
-              </button>
+              </motion.button>
 
               <div className="grid grid-cols-2 gap-3">
                 {website.live_preview_url ? (
-                  <a
+                  <motion.a
+                    whileHover={{ y: -1 }}
+                    whileTap={{ scale: 0.98 }}
                     href={website.live_preview_url}
                     target="_blank"
                     rel="noopener noreferrer"
@@ -416,15 +458,17 @@ export const WebsiteDetailsPage: React.FC<WebsiteDetailsPageProps> = ({ listingI
                   >
                     Live Preview
                     <ExternalLink className="w-3.5 h-3.5" />
-                  </a>
+                  </motion.a>
                 ) : (
                   <span className="inline-flex items-center justify-center py-2.5 px-4 bg-slate-50 border border-slate-200 text-slate-400 text-xs rounded-lg">
                     Preview Unavailable
                   </span>
                 )}
 
-                <button
+                <motion.button
                   type="button"
+                  whileHover={{ y: -1 }}
+                  whileTap={{ scale: 0.98 }}
                   onClick={() => {
                     if (!user) {
                       notify('info', 'Sign in to contact the seller.');
@@ -437,32 +481,41 @@ export const WebsiteDetailsPage: React.FC<WebsiteDetailsPageProps> = ({ listingI
                 >
                   <MessageSquare className="w-3.5 h-3.5" />
                   Contact Seller
-                </button>
+                </motion.button>
               </div>
             </div>
 
             {/* Seller Summary */}
-            <div className="pt-4 border-t border-slate-100 space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-semibold text-slate-900">
-                  {website.seller?.full_name || 'Verified Studio'}
-                </span>
+            <div className="pt-4 border-t border-slate-100 space-y-2">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <UserAvatar
+                    src={website.seller?.avatar_url}
+                    name={website.seller?.full_name || 'Verified Studio'}
+                    size="md"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-slate-900 truncate">
+                      {website.seller?.full_name || 'Verified Studio'}
+                    </div>
+                    {website.seller?.company && (
+                      <div className="text-xs text-slate-500 truncate">{website.seller.company}</div>
+                    )}
+                  </div>
+                </div>
                 {website.seller?.verified && (
-                  <span className="inline-flex items-center gap-1 text-xs text-emerald-700 font-semibold">
+                  <span className="inline-flex items-center gap-1 text-xs text-emerald-700 font-semibold shrink-0">
                     <ShieldCheck className="w-3.5 h-3.5" />
                     Verified Seller
                   </span>
                 )}
               </div>
-              {website.seller?.company && (
-                <div className="text-xs text-slate-500">{website.seller.company}</div>
-              )}
               {website.seller?.bio && (
                 <p className="text-xs text-slate-600 leading-relaxed pt-1">{website.seller.bio}</p>
               )}
             </div>
           </div>
-        </aside>
+        </motion.aside>
       </div>
 
       {/* Reviews Section */}
@@ -475,9 +528,13 @@ export const WebsiteDetailsPage: React.FC<WebsiteDetailsPageProps> = ({ listingI
             </p>
           ) : (
             <div className="space-y-4">
-              {reviews.map((rev) => (
-                <div
+              {reviews.map((rev, idx) => (
+                <motion.div
                   key={rev.id}
+                  initial={{ opacity: 0, y: 14 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  viewport={{ once: true, amount: 0.15 }}
+                  transition={{ duration: 0.4, delay: idx * 0.06, ease: EASE_OUT_EXPO }}
                   className="bg-white border border-slate-200 rounded-xl p-5 space-y-2.5"
                 >
                   <div className="flex items-center justify-between">
@@ -492,7 +549,7 @@ export const WebsiteDetailsPage: React.FC<WebsiteDetailsPageProps> = ({ listingI
                     </div>
                   </div>
                   <p className="text-sm text-slate-700 leading-relaxed">{rev.comment}</p>
-                </div>
+                </motion.div>
               ))}
             </div>
           )}
@@ -542,66 +599,94 @@ export const WebsiteDetailsPage: React.FC<WebsiteDetailsPageProps> = ({ listingI
       </section>
 
       {/* Contact Seller Modal */}
-      {contactOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl max-w-lg w-full p-6 space-y-4 shadow-xl">
-            <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg font-bold text-slate-900">Contact Seller</h3>
-              <button
-                type="button"
-                onClick={() => setContactOpen(false)}
-                className="p-1.5 text-slate-500 hover:text-slate-900"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <form onSubmit={handleSendMessage} className="space-y-4">
-              <div>
-                <label className="block text-xs text-slate-600 mb-1">Subject</label>
-                <input
-                  type="text"
-                  value={msgSubject}
-                  onChange={(e) => setMsgSubject(e.target.value)}
-                  required
-                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-slate-600 mb-1">Message</label>
-                <textarea
-                  rows={4}
-                  value={msgBody}
-                  onChange={(e) => setMsgBody(e.target.value)}
-                  required
-                  placeholder="Ask about deployment, domain transfer, license scope, or customization..."
-                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900"
-                />
-              </div>
-              <div className="flex justify-end gap-3">
+      <AnimatePresence>
+        {contactOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 16 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 12 }}
+              transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
+              className="bg-white border border-slate-200 rounded-xl max-w-lg w-full p-6 space-y-4 shadow-xl"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="font-display text-lg font-bold text-slate-900">Contact Seller</h3>
                 <button
                   type="button"
                   onClick={() => setContactOpen(false)}
-                  className="px-4 py-2 text-sm text-slate-600 hover:text-slate-900"
+                  className="p-1.5 text-slate-500 hover:text-slate-900"
                 >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={sendingMsg}
-                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold rounded-lg"
-                >
-                  {sendingMsg ? 'Sending...' : 'Send Message'}
+                  <X className="w-5 h-5" />
                 </button>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
+              <form onSubmit={handleSendMessage} className="space-y-4">
+                <div>
+                  <label className="block text-xs text-slate-600 mb-1">Subject</label>
+                  <input
+                    type="text"
+                    value={msgSubject}
+                    onChange={(e) => setMsgSubject(e.target.value)}
+                    required
+                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-600 mb-1">Message</label>
+                  <textarea
+                    rows={4}
+                    value={msgBody}
+                    onChange={(e) => setMsgBody(e.target.value)}
+                    required
+                    placeholder="Ask about deployment, domain transfer, license scope, or customization..."
+                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900"
+                  />
+                </div>
+                <div className="flex justify-end gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setContactOpen(false)}
+                    className="px-4 py-2 text-sm text-slate-600 hover:text-slate-900"
+                  >
+                    Cancel
+                  </button>
+                  <motion.button
+                    type="submit"
+                    whileTap={{ scale: 0.97 }}
+                    disabled={sendingMsg}
+                    className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold rounded-lg"
+                  >
+                    {sendingMsg ? 'Sending...' : 'Send Message'}
+                  </motion.button>
+                </div>
+              </form>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Checkout & Manual Payment Proof Modal */}
-      {checkoutOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white border border-slate-200 rounded-xl max-w-xl w-full p-6 my-8 space-y-5 shadow-xl">
+      <AnimatePresence>
+        {checkoutOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 18 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 12 }}
+              transition={{ duration: 0.26, ease: EASE_OUT_EXPO }}
+              className="bg-white border border-slate-200 rounded-xl max-w-xl w-full p-6 my-8 space-y-5 shadow-xl"
+            >
             <div className="flex items-center justify-between border-b border-slate-200 pb-4">
               <div>
                 <h3 className="font-display text-xl font-bold text-slate-900">
@@ -841,21 +926,23 @@ export const WebsiteDetailsPage: React.FC<WebsiteDetailsPageProps> = ({ listingI
                       >
                         Submit Later
                       </button>
-                      <button
+                      <motion.button
                         type="submit"
+                        whileTap={{ scale: 0.97 }}
                         disabled={submittingOrder || uploadingProof}
                         className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-semibold rounded-lg"
                       >
                         {submittingOrder ? 'Submitting...' : 'Submit Payment Proof'}
-                      </button>
+                      </motion.button>
                     </div>
                   </>
                 )}
               </form>
             )}
-          </div>
-        </div>
-      )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

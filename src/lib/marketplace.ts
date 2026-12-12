@@ -34,6 +34,7 @@ import {
   sbListWebsites,
   sbLogin,
   sbLogout,
+  sbLookupUserPreview,
   sbRegister,
   sbRegisterPasswordless,
   sbResendConfirmation,
@@ -75,6 +76,7 @@ export const marketplace = {
     email: string;
     role: 'buyer' | 'seller';
     company?: string;
+    avatar_data_url?: string;
   }): Promise<{ token?: string; user?: UserProfile; confirmationRequired?: boolean; email?: string; message?: string }> {
     return sbRegisterPasswordless(input);
   },
@@ -85,6 +87,7 @@ export const marketplace = {
     password: string;
     role: 'buyer' | 'seller';
     company?: string;
+    avatar_data_url?: string;
   }): Promise<{ token?: string; user?: UserProfile; confirmationRequired?: boolean; message?: string }> {
     return sbRegister(input);
   },
@@ -100,6 +103,10 @@ export const marketplace = {
 
   async updateSupabasePassword(newPassword: string): Promise<{ message: string }> {
     return sbUpdatePassword(newPassword);
+  },
+
+  async lookupUserPreview(email: string) {
+    return sbLookupUserPreview(email);
   },
 
   async logout(): Promise<void> {

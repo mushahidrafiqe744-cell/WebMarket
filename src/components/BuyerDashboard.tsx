@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ExternalLink, MessageSquare, PackageCheck, Upload, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { compressAvatarFile, dataUrlToFile } from '../lib/avatarHelper';
 import { marketplace } from '../lib/marketplace';
 import { createClient } from '../lib/supabase/client';
 import {
@@ -10,6 +11,7 @@ import {
   PaymentMethod,
   WebsiteListing,
 } from '../types';
+import { UserAvatar } from './UserAvatar';
 import { WebsiteCard } from './WebsiteCard';
 
 const ORDER_STATUS_LABELS: Record<string, { label: string; style: string }> = {
@@ -165,8 +167,15 @@ export const BuyerDashboard: React.FC = () => {
     if (!file) return;
     setUploadingAvatar(true);
     try {
-      const url = await marketplace.uploadImage(file, user.id, token, 'user-avatars');
-      setAvatarUrl(url);
+      const compressed = await compressAvatarFile(file);
+      const uploadFile = dataUrlToFile(compressed.dataUrl, 'avatar.jpg') || file;
+      let nextUrl = compressed.dataUrl;
+      try {
+        nextUrl = await marketplace.uploadImage(uploadFile, user.id, token, 'user-avatars');
+      } catch {
+        // Fallback to compressed inline JPEG if storage bucket policies prevent upload
+      }
+      setAvatarUrl(nextUrl);
       notify('success', 'Profile photo uploaded. Click Save Profile to apply.');
     } catch (err: any) {
       notify('error', err.message || 'Photo upload failed.');
@@ -249,14 +258,7 @@ export const BuyerDashboard: React.FC = () => {
     <div className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-slate-200 pb-6">
         <div className="flex items-center gap-4">
-          {user.avatar_url && (
-            <img
-              src={user.avatar_url}
-              alt={user.full_name}
-              referrerPolicy="no-referrer"
-              className="w-12 h-12 rounded-full object-cover border border-slate-200"
-            />
-          )}
+          <UserAvatar src={user.avatar_url} name={user.full_name} size="lg" />
           <div>
             <h1 className="font-display text-3xl font-bold text-slate-900">Buyer Portal</h1>
             <p className="text-sm text-slate-600 mt-1">
@@ -513,18 +515,7 @@ export const BuyerDashboard: React.FC = () => {
               <h2 className="font-display text-xl font-bold text-slate-900">Account Profile</h2>
 
               <div className="flex items-center gap-4">
-                {avatarUrl ? (
-                  <img
-                    src={avatarUrl}
-                    alt={fullName}
-                    referrerPolicy="no-referrer"
-                    className="w-16 h-16 rounded-full object-cover border border-slate-200"
-                  />
-                ) : (
-                  <div className="w-16 h-16 rounded-full bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700 font-display font-bold text-lg">
-                    {(fullName || 'U').slice(0, 1).toUpperCase()}
-                  </div>
-                )}
+                <UserAvatar src={avatarUrl} name={fullName || user.full_name} size="xl" />
                 <label className="inline-flex items-center gap-2 px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-lg text-xs font-medium text-slate-700 cursor-pointer hover:border-emerald-600">
                   <Upload className="w-3.5 h-3.5 text-emerald-600" />
                   {uploadingAvatar ? 'Uploading...' : 'Upload Avatar'}

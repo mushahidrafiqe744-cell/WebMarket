@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import React, { useState } from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { X } from 'lucide-react';
 import { AdminDashboard } from './components/AdminDashboard';
 import { AuthCallbackPage } from './components/AuthCallbackPage';
@@ -13,6 +13,7 @@ import { BuyerDashboard } from './components/BuyerDashboard';
 import { ExplorePage } from './components/ExplorePage';
 import { Footer } from './components/Footer';
 import { HomePage } from './components/HomePage';
+import { IntroOverlay } from './components/IntroOverlay';
 import { Navbar } from './components/Navbar';
 import { SellerDashboard } from './components/SellerDashboard';
 import { WebsiteDetailsPage } from './components/WebsiteDetailsPage';
@@ -20,11 +21,16 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 
 const MarketplaceShell: React.FC = () => {
   const { route, toasts, dismissToast } = useAuth();
+  const [introAnimating, setIntroAnimating] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const cleanPath = window.location.pathname.replace(/\/+$/, '') || '/';
+    return cleanPath === '/';
+  });
 
   const renderPage = () => {
     switch (route.page) {
       case 'home':
-        return <HomePage />;
+        return <HomePage introDelay={introAnimating ? 0.9 : 0} />;
       case 'explore':
         return <ExplorePage initialQuery={route.query} initialCategory={route.category} />;
       case 'details':
@@ -46,16 +52,20 @@ const MarketplaceShell: React.FC = () => {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900">
+      <IntroOverlay
+        enabled={introAnimating && route.page === 'home'}
+        onComplete={() => setIntroAnimating(false)}
+      />
       <Navbar />
 
       <main className="flex-1">
         <AnimatePresence mode="wait">
           <motion.div
             key={`${route.page}-${'id' in route ? route.id : 'mode' in route ? route.mode : ''}`}
-            initial={{ opacity: 0, y: 6 }}
+            initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -4 }}
-            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
           >
             {renderPage()}
           </motion.div>
@@ -69,28 +79,36 @@ const MarketplaceShell: React.FC = () => {
         aria-live="polite"
         className="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"
       >
-        {toasts.map((toast) => (
-          <div
-            key={toast.id}
-            className={`pointer-events-auto flex items-center justify-between gap-3 px-4 py-3 rounded-xl border text-xs font-medium shadow-lg backdrop-blur-md ${
-              toast.type === 'error'
-                ? 'bg-rose-50 border-rose-200 text-rose-800'
-                : toast.type === 'success'
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                  : 'bg-white border-slate-200 text-slate-800'
-            }`}
-          >
-            <span>{toast.text}</span>
-            <button
-              type="button"
-              onClick={() => dismissToast(toast.id)}
-              aria-label="Dismiss notification"
-              className="text-slate-400 hover:text-slate-700 shrink-0"
+        <AnimatePresence initial={false}>
+          {toasts.map((toast) => (
+            <motion.div
+              key={toast.id}
+              layout
+              initial={{ opacity: 0, y: 18, scale: 0.95 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, x: 40, scale: 0.94 }}
+              transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+              className={`pointer-events-auto flex items-center justify-between gap-3 px-4 py-3 rounded-xl border text-xs font-medium shadow-lg backdrop-blur-md ${
+                toast.type === 'error'
+                  ? 'bg-rose-50 border-rose-200 text-rose-800'
+                  : toast.type === 'success'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    : 'bg-white border-slate-200 text-slate-800'
+              }`}
             >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        ))}
+              <span>{toast.text}</span>
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.85 }}
+                onClick={() => dismissToast(toast.id)}
+                aria-label="Dismiss notification"
+                className="text-slate-400 hover:text-slate-700 shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </motion.button>
+            </motion.div>
+          ))}
+        </AnimatePresence>
       </div>
     </div>
   );
@@ -133,10 +151,12 @@ class AppErrorBoundary extends React.Component<
 
 export default function App() {
   return (
-    <AppErrorBoundary>
-      <AuthProvider>
-        <MarketplaceShell />
-      </AuthProvider>
-    </AppErrorBoundary>
+    <MotionConfig reducedMotion="user">
+      <AppErrorBoundary>
+        <AuthProvider>
+          <MarketplaceShell />
+        </AuthProvider>
+      </AppErrorBoundary>
+    </MotionConfig>
   );
 }

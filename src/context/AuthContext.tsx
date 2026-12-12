@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { rememberUserPreview } from '../lib/avatarHelper';
 import { marketplace } from '../lib/marketplace';
 import { createClient } from '../lib/supabase/client';
 import { formatSupabaseAuthError, sbGetCurrentSession } from '../lib/supabase/dataService';
@@ -376,11 +377,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const setSession = useCallback((nextToken: string, nextUser: UserProfile) => {
     setToken(nextToken);
     setUser(nextUser);
+    rememberUserPreview(nextUser);
     setAuthReady(true);
   }, []);
 
   const updateUser = useCallback((nextUser: UserProfile) => {
     setUser(nextUser);
+    rememberUserPreview(nextUser);
   }, []);
 
   const clearRecoveryMode = useCallback(() => {

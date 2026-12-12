@@ -1,5 +1,13 @@
 import { createClient, isSupabaseClientConfigured } from './client';
 import {
+  clearPendingSignupAvatar,
+  dataUrlToFile,
+  getPendingSignupAvatar,
+  RememberedUserPreview,
+  rememberUserPreview,
+  savePendingSignupAvatar,
+} from '../avatarHelper';
+import {
   Category,
   MessageRecord,
   OrderRecord,
@@ -114,6 +122,7 @@ function enrichWebsiteRows(
         ? {
             id: seller.id,
             full_name: seller.full_name,
+            avatar_url: seller.avatar_url || '',
             company: seller.company,
             bio: seller.bio,
             verified: seller.verified,
@@ -204,6 +213,50 @@ export function formatSupabaseAuthError(
 }
 
 // --- AUTH ---
+async function syncPendingAvatarIfNeeded(
+  client: NonNullable<ReturnType<typeof createClient>>,
+  profileRow: any,
+  overrideDataUrl?: string
+): Promise<any> {
+  if (!profileRow?.id || !profileRow?.email) return profileRow;
+  const pendingUrl = overrideDataUrl || getPendingSignupAvatar(profileRow.email);
+  if (!pendingUrl) {
+    rememberUserPreview(mapProfile(profileRow));
+    return profileRow;
+  }
+
+  let finalUrl = pendingUrl;
+  try {
+    const file = dataUrlToFile(pendingUrl, `avatar_${Date.now()}.jpg`);
+    if (file) {
+      finalUrl = await sbUploadImage(file, profileRow.id, 'user-avatars');
+    }
+  } catch {
+    // Keep compact compressed data URL fallback if storage bucket isn't ready
+  }
+
+  try {
+    const { data: updated, error } = await client
+      .from('profiles')
+      .update({ avatar_url: finalUrl })
+      .eq('id', profileRow.id)
+      .select('*')
+      .single();
+    if (!error && updated) {
+      clearPendingSignupAvatar(profileRow.email);
+      rememberUserPreview(mapProfile(updated));
+      return updated;
+    }
+  } catch {
+    // Ignore update failure
+  }
+
+  clearPendingSignupAvatar(profileRow.email);
+  const patched = { ...profileRow, avatar_url: finalUrl };
+  rememberUserPreview(mapProfile(patched));
+  return patched;
+}
+
 async function ensureSupabaseProfile(
   client: NonNullable<ReturnType<typeof createClient>>,
   authUser: {
@@ -215,6 +268,7 @@ async function ensureSupabaseProfile(
     full_name?: string;
     role?: 'buyer' | 'seller';
     company?: string;
+    avatar_data_url?: string;
   }
 ): Promise<any> {
   const { data: existing, error: selErr } = await client
@@ -224,7 +278,7 @@ async function ensureSupabaseProfile(
     .maybeSingle();
 
   if (existing) {
-    return existing;
+    return syncPendingAvatarIfNeeded(client, existing, overrides?.avatar_data_url);
   }
 
   if (selErr && selErr.code !== 'PGRST116') {
@@ -263,7 +317,7 @@ async function ensureSupabaseProfile(
     .single();
 
   if (!insErr && inserted) {
-    return inserted;
+    return syncPendingAvatarIfNeeded(client, inserted, overrides?.avatar_data_url);
   }
 
   // Handle race condition if database trigger inserted concurrently
@@ -274,7 +328,7 @@ async function ensureSupabaseProfile(
     .maybeSingle();
 
   if (refetch) {
-    return refetch;
+    return syncPendingAvatarIfNeeded(client, refetch, overrides?.avatar_data_url);
   }
 
   throw new Error(insErr?.message || refetchErr?.message || 'Could not save user profile in Supabase.');
@@ -326,6 +380,7 @@ export async function sbRegisterPasswordless(input: {
   email: string;
   role: 'buyer' | 'seller';
   company?: string;
+  avatar_data_url?: string;
 }): Promise<{ confirmationRequired: boolean; email: string; message: string }> {
   const client = createClient();
   if (!client) throw new Error('Supabase client is not configured.');
@@ -343,6 +398,16 @@ export async function sbRegisterPasswordless(input: {
   }
 
   assertEmailCooldown('magiclink', cleanEmail);
+
+  if (input.avatar_data_url) {
+    savePendingSignupAvatar(cleanEmail, input.avatar_data_url);
+  }
+  rememberUserPreview({
+    email: cleanEmail,
+    full_name: safeName,
+    avatar_url: input.avatar_data_url || '',
+    role: safeRole,
+  });
 
   const { error } = await client.auth.signInWithOtp({
     email: cleanEmail,
@@ -375,6 +440,7 @@ export async function sbRegister(input: {
   password: string;
   role: 'buyer' | 'seller';
   company?: string;
+  avatar_data_url?: string;
 }): Promise<{ token?: string; user?: UserProfile; confirmationRequired?: boolean; message?: string }> {
   const client = createClient();
   if (!client) throw new Error('Supabase client is not configured.');
@@ -385,6 +451,16 @@ export async function sbRegister(input: {
   const safeRole = input.role === 'seller' ? 'seller' : 'buyer';
   const safeName = input.full_name.trim();
   const safeCompany = (input.company || '').trim();
+
+  if (input.avatar_data_url) {
+    savePendingSignupAvatar(cleanEmail, input.avatar_data_url);
+  }
+  rememberUserPreview({
+    email: cleanEmail,
+    full_name: safeName,
+    avatar_url: input.avatar_data_url || '',
+    role: safeRole,
+  });
 
   const { data, error } = await client.auth.signUp({
     email: cleanEmail,
@@ -420,6 +496,7 @@ export async function sbRegister(input: {
     full_name: safeName,
     role: safeRole,
     company: safeCompany,
+    avatar_data_url: input.avatar_data_url,
   });
 
   return { token: data.session.access_token, user: mapProfile(prof) };
@@ -469,6 +546,36 @@ export async function sbSendMagicLink(
     email: cleanEmail,
     message: `Single-use Magic Login Link sent to ${cleanEmail}. Click the link in your inbox to enter your dashboard automatically.`,
   };
+}
+
+export async function sbLookupUserPreview(email: string): Promise<RememberedUserPreview | null> {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) return null;
+  const client = createClient();
+  if (!client) return null;
+  try {
+    const { data, error } = await client
+      .from('profiles')
+      .select('email, full_name, avatar_url, role')
+      .eq('email', cleanEmail)
+      .maybeSingle();
+    if (error || !data) return null;
+    const preview: RememberedUserPreview = {
+      email: data.email || cleanEmail,
+      full_name: data.full_name || cleanEmail.split('@')[0] || 'User',
+      avatar_url: data.avatar_url || '',
+      role: data.role || 'buyer',
+    };
+    rememberUserPreview({
+      email: data.email || cleanEmail,
+      full_name: preview.full_name,
+      avatar_url: preview.avatar_url,
+      role: preview.role,
+    });
+    return preview;
+  } catch {
+    return null;
+  }
 }
 
 export async function sbSendAdminMagicLink(email: string): Promise<{ message: string; email: string }> {
@@ -721,7 +828,9 @@ export async function sbUpdateProfile(
     .select()
     .single();
   if (error) throw new Error(error.message);
-  return mapProfile(data);
+  const mapped = mapProfile(data);
+  rememberUserPreview(mapped);
+  return mapped;
 }
 
 // --- STORAGE ---

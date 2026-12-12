@@ -1,12 +1,15 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Edit3, Plus, Trash2, Truck, Upload, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { compressAvatarFile, dataUrlToFile } from '../lib/avatarHelper';
 import { marketplace } from '../lib/marketplace';
 import { createClient } from '../lib/supabase/client';
 import { MessageRecord, OrderRecord, WebsiteListing } from '../types';
+import { UserAvatar } from './UserAvatar';
 
 export const SellerDashboard: React.FC = () => {
-  const { user, token, authReady, siteInfo, supabaseLive, navigate, notify } = useAuth();
+  const { user, token, authReady, siteInfo, supabaseLive, updateUser, navigate, notify } = useAuth();
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [tab, setTab] = useState<'listings' | 'form' | 'orders' | 'messages'>('listings');
   const [listings, setListings] = useState<WebsiteListing[]>([]);
   const [orders, setOrders] = useState<OrderRecord[]>([]);
@@ -177,6 +180,32 @@ export const SellerDashboard: React.FC = () => {
     }
   };
 
+  const handleSellerAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingAvatar(true);
+    try {
+      const compressed = await compressAvatarFile(file);
+      const uploadFile = dataUrlToFile(compressed.dataUrl, 'avatar.jpg') || file;
+      let nextUrl = compressed.dataUrl;
+      try {
+        nextUrl = await marketplace.uploadImage(uploadFile, user.id, token, 'user-avatars');
+      } catch {
+        // Fallback to compressed inline JPEG if storage upload is restricted
+      }
+      const updated = await marketplace.updateProfile(user.id, token, {
+        avatar_url: nextUrl,
+      });
+      updateUser(updated);
+      notify('success', 'Profile photo updated.');
+    } catch (err: any) {
+      notify('error', err.message || 'Could not update profile photo.');
+    } finally {
+      setUploadingAvatar(false);
+      e.target.value = '';
+    }
+  };
+
   const handleSaveListing = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingListing(true);
@@ -277,11 +306,26 @@ export const SellerDashboard: React.FC = () => {
   return (
     <div className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-slate-200 pb-6">
-        <div>
-          <h1 className="font-display text-3xl font-bold text-slate-900">Seller Studio</h1>
-          <p className="text-sm text-slate-600 mt-1">
-            Publish websites, track admin approval, and deliver verified orders.
-          </p>
+        <div className="flex items-center gap-4">
+          <div className="flex flex-col items-center gap-1.5 shrink-0">
+            <UserAvatar src={user.avatar_url} name={user.full_name} size="lg" />
+            <label className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 cursor-pointer">
+              {uploadingAvatar ? 'Saving...' : user.avatar_url ? 'Change' : 'Add Photo'}
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={handleSellerAvatarUpload}
+                disabled={uploadingAvatar}
+                className="hidden"
+              />
+            </label>
+          </div>
+          <div>
+            <h1 className="font-display text-3xl font-bold text-slate-900">Seller Studio</h1>
+            <p className="text-sm text-slate-600 mt-1">
+              Signed in as {user.full_name} · Publish websites, track admin approval, and deliver verified orders.
+            </p>
+          </div>
         </div>
         <button
           type="button"

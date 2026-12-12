@@ -1,6 +1,8 @@
 import React from 'react';
+import { motion } from 'motion/react';
 import { useAuth } from '../context/AuthContext';
 import { marketplace } from '../lib/marketplace';
+import { EASE_OUT_EXPO } from './MotionPrimitives';
 
 export const Footer: React.FC = () => {
   const { siteInfo, navigate, user, token, updateUser, notify } = useAuth();
@@ -31,7 +33,13 @@ export const Footer: React.FC = () => {
 
   return (
     <footer className="border-t border-slate-200 bg-white text-slate-600">
-      <div className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 py-14">
+      <motion.div
+        initial={{ opacity: 0, y: 16 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, amount: 0.12 }}
+        transition={{ duration: 0.5, ease: EASE_OUT_EXPO }}
+        className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 py-14"
+      >
         <div className="grid grid-cols-1 md:grid-cols-4 gap-10">
           <div className="space-y-3">
             <div className="font-display text-lg font-bold text-emerald-700">{brandName}</div>
@@ -131,7 +139,7 @@ export const Footer: React.FC = () => {
           </span>
           <span>Escrow-verified digital asset marketplace</span>
         </div>
-      </div>
+      </motion.div>
     </footer>
   );
 };
